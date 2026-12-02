@@ -1,19 +1,8 @@
 /** Human-readable labels for the Prisma enums, for <select> options across shipment/quote/billing forms. */
+import { SHIPMENT_STATUS_TO_ZOHO_STATUS } from "@/lib/zohoStatusMap";
 
-// Mirrors Zoho Desk's ticket status list exactly — see src/lib/zohoStatusMap.ts.
-export const SHIPMENT_STATUS_LABELS: Record<string, string> = {
-  OPEN: "Open",
-  SCHEDULED: "Scheduled",
-  INTRANSIT: "Intransit",
-  PICKED_UP: "Picked up",
-  ON_HOLD: "On Hold",
-  DELIVERED: "Delivered",
-  ON_HAND: "On Hand",
-  ESCALATED: "Escalated",
-  QUOTE_SENT: "Quote Sent",
-  CANCELLED: "Cancelled",
-  CLOSED: "Closed",
-};
+// The Zoho Desk ticket status labels themselves — see src/lib/zohoStatusMap.ts.
+export const SHIPMENT_STATUS_LABELS: Record<string, string> = SHIPMENT_STATUS_TO_ZOHO_STATUS;
 
 export const DOMESTIC_TYPE_LABELS: Record<string, string> = {
   TRUCK: "Truck",
