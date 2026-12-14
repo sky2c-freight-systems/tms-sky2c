@@ -7,6 +7,7 @@ import ShipmentForm, { EMPTY_SHIPMENT_FORM_VALUES, shipmentToFormValues, type Sh
 import Spinner from "@/components/Spinner";
 import PickupBolPanel from "@/components/PickupBolPanel";
 import HawbPanel from "@/components/HawbPanel";
+import LegacyDetailsPanel from "@/components/LegacyDetailsPanel";
 import { SHIPMENT_STATUS_LABELS } from "@/lib/enumLabels";
 
 interface FamilyMember {
@@ -27,6 +28,7 @@ export default function ShipmentEditPage() {
   const [children, setChildren] = useState<FamilyMember[]>([]);
   const [isDispatch, setIsDispatch] = useState(false);
   const [isAirOps, setIsAirOps] = useState(false);
+  const [legacy, setLegacy] = useState<unknown>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,6 +48,7 @@ export default function ShipmentEditPage() {
           setChildren(children ?? []);
           setIsDispatch(!!isDispatch);
           setIsAirOps(!!isAirOps);
+          setLegacy(data?.legacy ?? null);
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load shipment");
@@ -113,6 +116,7 @@ export default function ShipmentEditPage() {
           {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
           {isDispatch && <PickupBolPanel fileNumber={fileNumber} />}
           {isAirOps && <HawbPanel fileNumber={fileNumber} />}
+          <LegacyDetailsPanel legacy={legacy} />
           <ShipmentForm mode="edit" fileNumber={fileNumber} initialValues={values} />
         </>
       )}

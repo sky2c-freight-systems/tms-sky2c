@@ -108,6 +108,8 @@ model Client {
   qboCustomerId  String?
   qboSyncToken   String?
   qboDisplayName String?
+  legacyIds     String[]
+  importBatchId String?  @db.ObjectId
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -123,6 +125,7 @@ model Client {
   @@index([isCustomer])
   @@index([isVendor])
   @@index([isActive])
+  @@index([importBatchId])
 }
 
 // Generic lookup collection: ClientType, ContainerType, PieceType, ChargeCode, Currency, etc.
@@ -173,6 +176,26 @@ enum ShipmentStatus {
   QUOTE_SENT
   CANCELLED
   CLOSED
+  AWB_DRAFT
+  CARGO_ON_HAND
+  COMMUNICATION_INITIATED
+  COORDINATING_WITH_SHIPPER
+  DUPLICATE
+  GENERATE_BOOKING_REQUEST
+  GENERATE_DROP_REQUEST
+  GENERATE_PICKUP_REQUEST
+  GENERATE_SHIPPER_REQUEST
+  IN_PROGRESS
+  ON_HAND_DETAILS_SENT
+  OTHER_COMMUNICATION
+  PICKUP_ARRANGED
+  PICKUP_SCHEDULE_DETAIL_SENT
+  PRE_ALERT_DRAFT
+  PRE_ALERT_SENT
+  REBOOKING_REQUEST
+  REQUEST_SENT_TO_AIRLINE
+  TRANSIT_TO_PORT
+  TRANSIT_TO_WAREHOUSE
 }
 
 enum DomesticType {
@@ -324,6 +347,10 @@ model DomesticWarehouseShipment {
   createdAt      DateTime       @default(now())
   updatedBy      String?        @db.ObjectId
   updatedAt      DateTime       @updatedAt
+  legacyShipmentId String?
+  legacyFileType   String?
+  legacy           Json?
+  importBatchId    String?        @db.ObjectId
 
   cargoContainers CargoContainer[]
   arInvoices      ArInvoice[]
@@ -340,6 +367,8 @@ model DomesticWarehouseShipment {
   @@index([shipperId])
   @@index([consigneeId])
   @@index([carrierId])
+  @@index([legacyShipmentId])
+  @@index([importBatchId])
 }
 
 /// Source of a tracking event, so the timeline can distinguish an automatic status sync
@@ -391,10 +420,12 @@ model CargoContainer {
   grossWeightLbs  Float?
   grossWeightKgs  Float?
   vgmWeight       Float?
+  importBatchId   String? @db.ObjectId
 
   items CargoItem[]
 
   @@index([shipmentId])
+  @@index([importBatchId])
 }
 
 model CargoItem {
@@ -846,4 +877,41 @@ model ShipmentAes {
   updatedAt     DateTime @updatedAt
 
   @@index([fileNumber])
+}
+
+model LegacyImportBatch {
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  source       String
+  fileName     String
+  fileSha256   String
+  rowCount     Int
+  status       String
+  counts       Json?
+  startedBy    String?
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
+  rolledBackAt DateTime?
+
+  @@index([fileSha256])
+}
+
+model LegacyImportRow {
+  id               String   @id @default(auto()) @map("_id") @db.ObjectId
+  batchId          String   @db.ObjectId
+  sheet            String?
+  sheetRow         Int
+  legacyShipmentId String
+  ref              String
+  fileType         String
+  action           String
+  shipmentId       String?  @db.ObjectId
+  parentId         String?  @db.ObjectId
+  filledFields     String[]
+  notes            String[]
+  raw              Json
+  before           Json?
+  createdAt        DateTime @default(now())
+
+  @@index([batchId])
+  @@index([legacyShipmentId])
 }

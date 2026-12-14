@@ -8,21 +8,15 @@ import { asZohoFields } from "@/lib/shipmentLayoutFields";
 import { parsePlaceText } from "@/lib/aes/places";
 import { toUsStateCode } from "@/lib/aes/codes";
 
-// Loads the shipment and builds the AES fields. Read-only.
-
 export interface AesHandoff {
   fileNumber: string;
-  // Shipment id.
   shipmentId: string;
-  // Changes only if the shipment changed.
   fieldsHash: string;
   config: AesConfig;
   mapping: AesMappingResult;
-  // Status check fields, or null if no filer ID.
   inquiry: { fields: Record<string, string>; returnsToTms: boolean } | null;
 }
 
-// Return URL for CBP. Values go in the path because CBP adds its own "?..." params.
 export function aesReturnUrl(baseUrl: string, outcome: "success" | "failure" | "status", fileNumber: string, nonce?: string): string {
   const base = `${baseUrl}/api/aes/return/${outcome}/${encodeURIComponent(fileNumber)}`;
   return nonce ? `${base}/${encodeURIComponent(nonce)}` : base;
@@ -49,8 +43,6 @@ function toParty(c: Client | null): AesParty | null {
   };
 }
 
-// Finds the Location a search field points at: exact name, then code, then city/name match.
-// Falls back to what the text itself says ("Los Angeles, CA", "Oakland (2811)").
 async function resolvePlace(raw: string | null | undefined, foreign = false): Promise<AesLocation | null> {
   const text = (raw ?? "").trim();
   if (!text) return null;
@@ -69,12 +61,10 @@ async function resolvePlace(raw: string | null | undefined, foreign = false): Pr
       take: 10,
     });
     const fits = parsed.state ? candidates.filter((c) => !c.state || toUsStateCode(c.state) === parsed.state) : candidates;
-    // Only take it when the match is unambiguous (same port code and state).
     const same = (c: (typeof fits)[number]) => (c.code ?? "") === (fits[0].code ?? "") && toUsStateCode(c.state) === toUsStateCode(fits[0].state);
     if (fits.length === 1 || (fits.length > 1 && fits.every(same))) found = fits[0];
   }
   if (found) {
-    // Prefer a CBP port code (4-5 digits) over another kind of code such as a UN/LOCODE.
     const isPortCode = (v: string | null | undefined) => /^\d{4,5}$/.test(v ?? "");
     return {
       name: found.name,
@@ -92,7 +82,6 @@ async function clientById(id: string | null | undefined): Promise<Client | null>
   return prisma.client.findUnique({ where: { id } });
 }
 
-// APP_BASE_URL, else the request host.
 export function resolveAppBaseUrl(requestHeaders: Headers): string {
   const configured = (process.env.APP_BASE_URL ?? "").trim().replace(/\/+$/, "");
   if (configured) return configured;
@@ -111,6 +100,10 @@ export async function buildAesHandoff(
   const config = getAesConfig();
   const zoho = asZohoFields(shipment.zohoFields);
   const zohoText = (v: unknown) => (typeof v === "string" ? v : null);
+  const zohoDate = (v: unknown) => {
+    const m = typeof v === "string" ? v.trim().match(/^(\d{4})-(\d{2})-(\d{2})/) : null;
+    return m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : null;
+  };
 
   const [shipper, account, consignee, shipTo, carrier, forwarder, containers, pickupLocation, originPort, destinationPort] =
     await Promise.all([
@@ -129,7 +122,6 @@ export async function buildAesHandoff(
       resolvePlace(shipment.origin),
       resolvePlace(shipment.destination, true),
     ]);
-  // Export port: 4 digits (Schedule D). Unloading port: 4-5 digits (Schedule K/D).
   const portOfExportCode = /^\d{4}$/.test(originPort?.code ?? "") ? originPort!.code! : "";
   const portOfUnladingCode = /^\d{4,5}$/.test(destinationPort?.code ?? "") ? destinationPort!.code! : "";
 
@@ -156,6 +148,7 @@ export async function buildAesHandoff(
       grossWeightLbs: shipment.grossWeight,
       carrierPicklist: shipment.carrierPicklist,
       zohoAwb: zohoText(zoho.cf_awb),
+      zohoEtd: zohoDate(zoho.cf_etd),
       consigneeDetails: zohoText(zoho.cf_consignee_details),
       palletsDimensions: shipment.palletsDimensions,
     },
@@ -164,7 +157,6 @@ export async function buildAesHandoff(
     consignee: toParty(consignee),
     shipTo: toParty(shipTo),
     carrier: toParty(carrier),
-    // Sky2C client record if set up, else the built-in Sky2C details.
     forwarder: toParty(forwarder) ?? { ...SKY2C_AGENT },
     filerId: config.filerId,
     containers: containers.map((c) => ({
@@ -195,7 +187,6 @@ export async function buildAesHandoff(
     today: opts.now ?? new Date(),
   });
 
-  // Status check. CBP only returns to https URLs.
   let inquiry: AesHandoff["inquiry"] = null;
   if (config.filerId) {
     const statusUrl = aesReturnUrl(opts.baseUrl, "status", fileNumber, opts.nonce);

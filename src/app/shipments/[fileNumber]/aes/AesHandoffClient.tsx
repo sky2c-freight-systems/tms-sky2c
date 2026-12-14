@@ -11,17 +11,14 @@ import AesStatusCard from "./AesStatusCard";
 
 interface Props {
   fileNumber: string;
-  // Used to spot changes since the page loaded.
   fieldsHash: string;
   srn: string;
   environment: AesEnvironment;
   enabled: boolean;
   configError: string | null;
-  // Not shown any more; kept so props stay the same.
   configWarnings: string[];
   filingUrl: string;
   inquiryUrl: string;
-  // ACE portal sign-in link.
   portalUrl: string;
   inquiry: { fields: Record<string, string>; returnsToTms: boolean } | null;
   fields: Record<string, string>;
@@ -31,12 +28,10 @@ interface Props {
   lineCount: number;
   returnOutcome: "success" | "failure" | "status" | null;
   returnParams: Array<[string, string]>;
-  // Filing this CBP return matches, or null.
   verifiedReturn: SubmissionView | null;
-  // Latest CBP status, or null.
   statusSummary: AesStatusSummary | null;
-  // "" if not set.
   filerId: string;
+  testFill?: boolean;
 }
 
 interface HandoffOk {
@@ -47,7 +42,6 @@ interface HandoffOk {
   submissionId: string;
 }
 
-// Posts the saved fields to CBP in the tab we opened.
 function sendToWindow(windowName: string, targetUrl: string, method: "POST" | "GET", fields: Record<string, string>) {
   const form = document.createElement("form");
   form.method = method.toLowerCase();
@@ -67,7 +61,6 @@ function sendToWindow(windowName: string, targetUrl: string, method: "POST" | "G
 }
 
 const POPUP_BLOCKED = "Your browser blocked the new tab, so nothing was sent. Allow pop-ups for TMS and try again.";
-// Fallback error text.
 const SEND_FAILED = "Couldn't save this step in TMS, so nothing was sent to CBP. Please try again in a moment.";
 
 type FilingAction = "A" | "R";
@@ -86,7 +79,6 @@ const RETURN_TITLE = {
   status: "CBP sent the latest status",
 } as const;
 
-// CBP status in plain words.
 function staLabel(sta: string): string {
   const s = sta.trim().toUpperCase();
   if (s === "R" || s.includes("REJECT") || s.includes("NOT ACCEPT")) return "Rejected";
@@ -103,15 +95,14 @@ export default function AesHandoffClient(props: Props) {
     fileNumber, fieldsHash, srn, environment, enabled, configError, portalUrl, inquiry,
     fields, rows, advisories, counts, lineCount, returnOutcome, returnParams, verifiedReturn, statusSummary, filerId,
   } = props;
+  const testFill = props.testFill === true && environment === "cert";
   const router = useRouter();
 
   const itn = param(returnParams, "ITN");
   const sta = param(returnParams, "STA");
   const itnInUrl = !!itn && ITN_PATTERN.test(itn.trim().toUpperCase());
-  // Any ITN we already have.
   const itnValid = itnInUrl || !!statusSummary?.itn;
 
-  // Already filed, so default to Replace (CBP rejects a second Add).
   const [action, setAction] = useState<FilingAction>(itnValid ? "R" : "A");
   const [showAll, setShowAll] = useState(false);
   const [opened, setOpened] = useState(false);
@@ -127,13 +118,11 @@ export default function AesHandoffClient(props: Props) {
   const portalLabel = isTestPortal ? "ACE test portal" : "ACE portal";
   const canFile = enabled && !configError;
 
-  // Missing required items for the popup (sending still allowed).
   const missingRequired = useMemo(
     () => rows.filter((r) => r.required && (r.status === "missing" || r.status === "not-in-tms")).map((r) => `${groupLabel(r.group)}: ${r.label}`),
     [rows]
   );
 
-  // Warnings for the popup.
   const confirmWarnings = useMemo(() => {
     const w: string[] = [];
     if (action === "A" && itnValid) w.push("This shipment already has an accepted filing. Choose Replace to correct it.");
@@ -149,18 +138,16 @@ export default function AesHandoffClient(props: Props) {
     dialogRef.current?.showModal();
   }
 
-  // Open the tab in the click (avoids the pop-up blocker), save the record, then post.
-  // If saving fails, close the tab and send nothing.
   async function runHandoff(kind: "FILING" | "INQUIRY"): Promise<string | null> {
     const windowName = `aes-${kind.toLowerCase()}-${Date.now()}`;
     const win = window.open("", windowName);
     if (!win) return POPUP_BLOCKED;
     try {
-      win.opener = null; // CBP page cannot reach back into TMS
+      win.opener = null;
       win.document.title = "Opening AESDirect…";
       win.document.body.textContent = "Opening CBP AESDirect…";
     } catch {
-      // Cosmetic only.
+      void 0;
     }
     try {
       const res = await fetch("/api/aes/handoff", {
@@ -168,7 +155,7 @@ export default function AesHandoffClient(props: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           kind === "FILING"
-            ? { fileNumber, kind, action, expectedHash: fieldsHash, prodAcknowledged: !isCert && prodAck }
+            ? { fileNumber, kind, action, expectedHash: fieldsHash, prodAcknowledged: !isCert && prodAck, ...(testFill ? { testFill: true } : {}) }
             : { fileNumber, kind, prodAcknowledged: !isCert }
         ),
       });
@@ -197,10 +184,9 @@ export default function AesHandoffClient(props: Props) {
     }
     dialogRef.current?.close();
     setOpened(true);
-    router.refresh(); // show the new audit entry
+    router.refresh();
   }
 
-  // Why status check is off (null = allowed).
   const statusDisabledReason = !enabled
     ? "AES filing is turned off. Ask your administrator."
     : configError
@@ -234,14 +220,18 @@ export default function AesHandoffClient(props: Props) {
 
   return (
     <div className="space-y-5">
-      {/* LIVE warning (no banner in test) */}
       {!isCert && (
         <div className="rounded border border-red-400 bg-red-50 px-4 py-2 text-sm font-medium text-red-800">
           LIVE: filings go to CBP and are official export filings.
         </div>
       )}
 
-      {/* CBP status */}
+      {testFill && (
+        <div data-testid="aes-test-fill" className="rounded border border-amber-400 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-900">
+          Test mode: empty required items, such as Schedule B, exporter EIN and carrier code, are sent to the CBP test environment with test values. Never used for live filings.
+        </div>
+      )}
+
       <AesStatusCard
         srn={srn}
         filerId={filerId}
@@ -253,7 +243,6 @@ export default function AesHandoffClient(props: Props) {
         onCheck={checkStatus}
       />
 
-      {/* Back from CBP */}
       {returnOutcome && (
         <div className={`rounded border px-4 py-3 text-sm ${returnOutcome === "failure" || (sta && staLabel(sta) === "Rejected") ? "border-red-300 bg-red-50" : "border-green-300 bg-green-50"}`}>
           <p className="font-medium">{RETURN_TITLE[returnOutcome]}</p>
@@ -279,14 +268,12 @@ export default function AesHandoffClient(props: Props) {
         </div>
       )}
 
-      {/* Things to check */}
       {advisories.length > 0 && (
         <ul className="list-disc space-y-1 rounded border border-amber-300 bg-amber-50 px-8 py-3 text-sm text-amber-900">
           {advisories.map((a) => <li key={a}>{a}</li>)}
         </ul>
       )}
 
-      {/* Steps to consider + user guide */}
       <div className="rounded border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-semibold">Steps to consider</p>
@@ -315,7 +302,6 @@ export default function AesHandoffClient(props: Props) {
         </ul>
       </div>
 
-      {/* Summary + actions */}
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2 text-xs">
           {(Object.keys(STATUS_STYLE) as MappingStatus[]).map((s) => (
@@ -326,7 +312,6 @@ export default function AesHandoffClient(props: Props) {
           <span className="rounded bg-zinc-100 px-2 py-1 text-zinc-700">Goods lines: {lineCount}</span>
         </div>
 
-        {/* Actions row */}
         <div className="flex flex-wrap items-center justify-end gap-3">
           <fieldset className="flex items-center gap-3 text-sm" disabled={!canFile}>
             <legend className="sr-only">Filing action</legend>
@@ -340,8 +325,6 @@ export default function AesHandoffClient(props: Props) {
             </label>
           </fieldset>
 
-
-          {/* Sending only happens from the popup's Confirm button */}
           <div>
             <button
               type="button"
@@ -364,7 +347,6 @@ export default function AesHandoffClient(props: Props) {
         </ul>
       )}
 
-      {/* Confirm popup */}
       <dialog
         ref={dialogRef}
         onClose={() => setProdAck(false)}
@@ -442,7 +424,6 @@ export default function AesHandoffClient(props: Props) {
         </div>
       </dialog>
 
-      {/* Mapping table */}
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold">Details sent to AESDirect</h2>
         <label className="flex items-center gap-2 text-sm text-zinc-600">
@@ -475,7 +456,6 @@ export default function AesHandoffClient(props: Props) {
   );
 }
 
-// Plain section names for the table.
 function groupLabel(group: string): string {
   if (group.startsWith("USPPI")) return "Exporter";
   if (group === "Ultimate consignee") return "Consignee";
@@ -519,7 +499,6 @@ function GroupRows({ group, rows, action }: { group: string; rows: MappingRow[];
   );
 }
 
-// "2026-11-05 14:03 UTC", same on server and browser.
 function formatUtc(iso: string): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 }
