@@ -1,6 +1,8 @@
 import type { AesHandoff } from "@/lib/aes/aesHandoff";
+import { testFillFields } from "@/lib/aes/testFill";
 import {
   createHandoff,
+  fieldsHash,
   newNonce,
   recordBlocked,
   sha256,
@@ -11,19 +13,13 @@ import {
   type RequestMeta,
 } from "@/lib/aes/audit";
 
-/**
- * Logic behind POST /api/aes/handoff (kept apart from the route so it can be checked with
- * fakes). The browser calls this when the user confirms a filing or starts a status
- * inquiry; only the fields returned here are posted to CBP. Fail closed: if the record
- * can't be written, the response is an error and the browser sends nothing.
- */
-
 export interface HandoffRequestBody {
   fileNumber?: unknown;
   kind?: unknown;
   action?: unknown;
   expectedHash?: unknown;
   prodAcknowledged?: unknown;
+  testFill?: unknown;
 }
 
 export interface HandoffDeps {
@@ -31,6 +27,7 @@ export interface HandoffDeps {
   createHandoff?: (input: HandoffInput) => Promise<{ submissionId: string }>;
   recordBlocked?: (input: BlockedInput) => Promise<void>;
   newNonce?: () => string;
+  now?: () => Date;
 }
 
 export type HandoffResponse =
@@ -39,13 +36,13 @@ export type HandoffResponse =
 
 const FILE_NUMBER = /^[A-Za-z0-9-]{1,30}$/;
 
-/** Plain-language messages shown to the user for each refusal reason. */
 const USER_MESSAGE: Record<string, string> = {
   disabled: "AES filing is turned off. Ask your administrator.",
   configError: "AES filing isn't set up correctly. Ask your administrator.",
   productionNotAcknowledged: "Please tick the box to confirm this is a real filing.",
   noFilerId: "Status checks aren't set up yet. Ask your administrator.",
   stale: "This shipment was changed after you opened this page. Reload the page, check the details, then try again.",
+  testFillLive: "Test values can only be sent to CBP's test environment.",
 };
 const HASH = /^[a-f0-9]{64}$/;
 
@@ -62,6 +59,7 @@ export async function processHandoffRequest(
   const action = body.action === "A" || body.action === "R" ? body.action : null;
   const expectedHash = typeof body.expectedHash === "string" ? body.expectedHash : "";
   const prodAcknowledged = body.prodAcknowledged === true;
+  const testFill = kind === "FILING" && body.testFill === true;
   if (!FILE_NUMBER.test(fileNumber) || !kind || (kind === "FILING" && (!action || !HASH.test(expectedHash)))) {
     return { status: 400, body: { error: "Something went wrong. Reload the page and try again." } };
   }
@@ -85,11 +83,11 @@ export async function processHandoffRequest(
       summary: `${kind === "FILING" ? `Filing (${action === "R" ? "Replace" : "Add"})` : "Status inquiry"} to CBP ${envLabel} refused: ${message}`,
       detail: { kind, action, reason, message, ...extra },
     });
-    // The user sees plain language; the audit keeps the technical message.
     return { status: 409 as const, body: { error: USER_MESSAGE[reason] ?? "This can't be sent right now. Ask your administrator.", reason } };
   };
 
   if (!config.enabled) return blocked("disabled", "AES filing is turned off (AES_ENABLED=false).");
+  if (testFill && env !== "cert") return blocked("testFillLive", "Test values were asked for a filing to CBP production.");
   if (config.configError) return blocked("configError", config.configError);
   if (env === "production" && !prodAcknowledged) {
     return blocked("productionNotAcknowledged", "Production filing needs the acknowledgement checkbox.");
@@ -104,8 +102,12 @@ export async function processHandoffRequest(
     });
   }
 
+  const test = testFill ? testFillFields(mapping, deps.now?.() ?? new Date()) : null;
+  const filingFields = test ? test.fields : mapping.fields;
   const fields: Record<string, string> =
-    kind === "FILING" ? { ...mapping.fields, FAC: action as string } : { ...(handoff.inquiry as NonNullable<AesHandoff["inquiry"]>).fields };
+    kind === "FILING" ? { ...filingFields, FAC: action as string } : { ...(handoff.inquiry as NonNullable<AesHandoff["inquiry"]>).fields };
+  const filingHash = test ? fieldsHash(test.fields) : handoff.fieldsHash;
+  const testNote = test && test.filled.length ? ` with ${test.filled.length} test value${test.filled.length === 1 ? "" : "s"}` : "";
   const targetUrl = kind === "FILING" ? config.filingUrl : config.inquiryUrl;
   const actorName = actor.name || actor.email;
 
@@ -120,21 +122,26 @@ export async function processHandoffRequest(
       environment: env,
       targetUrl,
       payload: fields,
-      payloadHash: kind === "FILING" ? handoff.fieldsHash : sha256(canonicalJson(fields)),
-      lineCount: mapping.lineCount,
-      advisories: [...mapping.advisories, ...config.configWarnings.map((w) => `Setup: ${w}`)],
+      payloadHash: kind === "FILING" ? filingHash : sha256(canonicalJson(fields)),
+      lineCount: kind === "FILING" && test ? Math.max(1, mapping.lineCount) : mapping.lineCount,
+      advisories: [
+        ...mapping.advisories,
+        ...config.configWarnings.map((w) => `Setup: ${w}`),
+        ...(test && test.filled.length ? [`Test values (CBP test environment only): ${test.filled.map((t) => `${t.label} = ${t.value}`).join("; ")}`] : []),
+      ],
       actor,
       meta,
       summary:
         kind === "FILING"
-          ? `Filing (${action === "R" ? "Replace" : "Add"}) sent to CBP ${envLabel} by ${actorName}`
+          ? `Filing (${action === "R" ? "Replace" : "Add"})${testNote} sent to CBP ${envLabel} by ${actorName}`
           : `Status inquiry sent to CBP ${envLabel} by ${actorName}`,
       detail: {
         kind,
         action,
         srn: mapping.srn,
         lineCount: mapping.lineCount,
-        payloadHash: kind === "FILING" ? handoff.fieldsHash : null,
+        payloadHash: kind === "FILING" ? filingHash : null,
+        ...(test ? { testValues: test.filled.map((t) => `${t.code}=${t.value}`) } : {}),
         targetUrl,
         ...(env === "production" ? { prodAcknowledged } : {}),
         ...(kind === "INQUIRY" ? { returnsToTms: !!handoff.inquiry?.returnsToTms } : {}),

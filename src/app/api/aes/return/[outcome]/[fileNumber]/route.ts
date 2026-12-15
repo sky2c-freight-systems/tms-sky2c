@@ -1,18 +1,5 @@
 import { NextResponse } from "next/server";
-
-/**
- * Where CBP AESDirect WebLink sends the user's browser back:
- *   /api/aes/return/success/<fileNumber>  ← wl_success_url (filing)
- *   /api/aes/return/failure/<fileNumber>  ← wl_nosed_url   (filing)
- *   /api/aes/return/status/<fileNumber>   ← URL            (weblinkFilingInquiry)
- * CBP appends its own parameters (the legacy Sky2CWeb read SRN, ITN, STA from the query string).
- *
- * PUBLIC on purpose (listed in middleware): a cross-site POST back from ace.cbp.dhs.gov would
- * not carry the SameSite=Lax staff cookie, and an expired session must not lose CBP's result.
- * It is therefore display-only plumbing: no DB access (so it can't be used to probe which file
- * numbers exist), nothing persisted, nothing trusted. It only 303-redirects to the AES page,
- * which IS behind staff auth (middleware keeps the query string through a login).
- */
+import { resolveAppBaseUrl } from "@/lib/aes/aesHandoff";
 
 const OUTCOMES = new Set(["success", "failure", "status"]);
 const FILE_NUMBER = /^[A-Za-z0-9-]{1,30}$/;
@@ -30,22 +17,20 @@ async function collectParams(request: Request): Promise<Array<[string, string]>>
         const form = await request.formData();
         for (const [k, v] of form.entries()) if (typeof v === "string") params.push([k, v]);
       }
-    } catch {
-      // Malformed body — fall through with whatever the query string carried.
-    }
+    } catch {}
   }
   return params;
 }
 
 async function handle(request: Request, { params }: { params: Promise<{ outcome: string; fileNumber: string }> }) {
   const { outcome, fileNumber } = await params;
-  const origin = new URL(request.url).origin;
+  const base = resolveAppBaseUrl(request.headers);
 
   if (!OUTCOMES.has(outcome) || !FILE_NUMBER.test(fileNumber)) {
-    return NextResponse.redirect(new URL("/shipments", origin), 303);
+    return NextResponse.redirect(new URL(`${base}/shipments`), 303);
   }
 
-  const target = new URL(`/shipments/${encodeURIComponent(fileNumber)}/aes`, origin);
+  const target = new URL(`${base}/shipments/${encodeURIComponent(fileNumber)}/aes`);
   target.searchParams.set("aes_return", outcome);
 
   let forwarded = 0;

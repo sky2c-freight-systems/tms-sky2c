@@ -47,7 +47,7 @@ const missingRequired = (r: ReturnType<typeof buildWeblinkFields>) =>
 describe("shipment fields", () => {
   it("maps ports, date, state and destination", () => {
     const f = buildWeblinkFields(input()).fields;
-    expect(f).toMatchObject({ POE: "2811", POU: "53305", EDA: "12/01/2026", ST: "NV", COD: "IN", SRN: "101062771C1" });
+    expect(f).toMatchObject({ POE: "2811", POU: "53305", EDA: "12/01/26", ST: "NV", COD: "IN", SRN: "101062771C1" });
   });
 
   it("takes the state from the Origin Port when the Pickup Location has none", () => {
@@ -286,5 +286,57 @@ describe("whole filing", () => {
   it("keeps every value within 45 characters", () => {
     const f = buildWeblinkFields(input()).fields;
     expect(Object.entries(f).filter(([k, v]) => !k.startsWith("wl_") && k !== "EMAIL" && v.length > 45)).toEqual([]);
+  });
+});
+
+describe("Sky2C air export (Air Ops ticket)", () => {
+  const air = (o: Partial<AesMappingInput["shipment"]> = {}, more: Partial<AesMappingInput> = {}) => input({
+    shipment: shipment({ domesticType: "OTHER", origin: "ORD", destination: "LHE", country: null, zohoAwb: "235-79403925", carrierPicklist: "Turkish Airlines", shipAt: new Date("2026-09-20T00:00:00Z"), zohoEtd: new Date("2026-09-25T00:00:00Z"), ...o }),
+    consignee: null, carrier: null, containers: [], portOfExportCode: "", portOfUnladingCode: "", pickupLocation: null,
+    originPort: { name: o.origin ?? "ORD", code: null, state: null, country: null, matched: false },
+    destinationPort: { name: o.destination ?? "LHE", code: null, state: null, country: null, matched: false },
+    ...more,
+  });
+
+  it("files as Air with the airline, airport, departure date and destination country", () => {
+    const r = buildWeblinkFields(air());
+    expect(r.fields).toMatchObject({ MOT: "40", COD: "PK", POE: "3901", ST: "IL", SCAC: "TK", VN: "Turkish Airlines", BN: "235-79403925", EDA: "09/25/26" });
+    expect(row(r, "COD")?.status).toBe("derived");
+    expect(row(r, "ST")?.status).toBe("derived");
+    expect(row(r, "EDA")?.source).toMatch(/ETD/);
+  });
+
+  it("uses FedEx for a FedEx tracking number", () => {
+    const r = buildWeblinkFields(air({ zohoAwb: "880177249915", carrierPicklist: "Fedex", destination: "HKG" }));
+    expect(r.fields).toMatchObject({ MOT: "40", SCAC: "FX", BN: "880177249915", COD: "HK" });
+    expect(row(r, "SCAC")?.source).toMatch(/tracking number/);
+  });
+
+  it("uses the Carrier-Name when the AWB is malformed", () => {
+    const r = buildWeblinkFields(air({ zohoAwb: "100-1234", carrierPicklist: "Silk Way West Airlines" }));
+    expect(r.fields.SCAC).toBe("7L");
+    expect(row(r, "SCAC")?.source).toMatch(/Carrier-Name/);
+  });
+
+  it("files a flight from Canada as a truck crossing", () => {
+    const r = buildWeblinkFields(air({ origin: "YYZ", destination: "DEL" }));
+    expect(r.fields.MOT).toBe("30");
+    expect(r.fields.POE).toBeUndefined();
+    expect(row(r, "POE")?.note).toMatch(/border port/);
+    expect(r.fields.COD).toBe("IN");
+  });
+
+  it("uses Air when the destination is unknown but the shipment has an AWB", () => {
+    const r = buildWeblinkFields(air({ destination: "N/A" }));
+    expect(r.fields.MOT).toBe("40");
+    expect(r.fields.COD).toBeUndefined();
+  });
+
+  it("sends the AWB in one clean format", () => {
+    expect(buildWeblinkFields(air({ zohoAwb: "932 \u2013 79283772", carrierPicklist: "Virgin Atlantic Airways" })).fields).toMatchObject({ BN: "932-79283772", SCAC: "VS" });
+  });
+
+  it("keeps the Pickup Date when there is no ETD", () => {
+    expect(buildWeblinkFields(air({ zohoEtd: null })).fields.EDA).toBe("09/20/26");
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findExportPort, findUnladingPort, isAirportPlace } from "@/lib/aes/portCodes";
+import { countryFromAirport, findExportPort, findUnladingPort, isAirportPlace, originAbroad } from "@/lib/aes/portCodes";
 
 const us = (name: string, o: { code?: string | null; state?: string | null; country?: string | null } = {}) => ({ name, code: null, state: null, country: "US", ...o });
 
@@ -62,5 +62,44 @@ describe("isAirportPlace", () => {
     expect(isAirportPlace(us("Port of Oakland"))).toBe(false);
     expect(isAirportPlace(us("San Francisco"))).toBe(false);
     expect(isAirportPlace(null)).toBe(false);
+  });
+});
+
+describe("airport port codes (CBP Appendix E)", () => {
+  it("uses the airport code for the airports Sky2C flies from", () => {
+    expect(findExportPort(us("BOS"), "40")?.code).toBe("0417");
+    expect(findExportPort(us("Boston, MA", { state: "MA" }), "10")?.code).toBe("0401");
+    expect(findExportPort(us("ATL"), "40")?.code).toBe("1709");
+    expect(findExportPort(us("dtw"), "40")?.code).toBe("3807");
+    expect(findExportPort(us("PHL"), "40")?.code).toBe("1108");
+    expect(findExportPort(us("CLE"), "40")?.code).toBe("4101");
+    expect(findExportPort(us("ORD"), "40")).toMatchObject({ code: "3901", state: "IL" });
+    expect(findExportPort(us("EWR"), "40")?.code).toBe("4601");
+    expect(findExportPort(us("IAD"), "40")).toBeNull();
+  });
+});
+
+describe("countryFromAirport", () => {
+  it("reads the country from destination airport codes", () => {
+    expect(countryFromAirport("HKG")?.country).toBe("HK");
+    expect(countryFromAirport("lhe")?.country).toBe("PK");
+    expect(countryFromAirport("DXB/DWC")?.country).toBe("AE");
+    expect(countryFromAirport("DXB or DWC")?.country).toBe("AE");
+    expect(countryFromAirport("SEA")?.country).toBe("US");
+  });
+
+  it("ignores place names, mixed countries and junk", () => {
+    expect(countryFromAirport("Los Angeles")).toBeNull();
+    expect(countryFromAirport("San Leandro, CA")).toBeNull();
+    expect(countryFromAirport("DXB/LHR")).toBeNull();
+    expect(countryFromAirport("N/A")).toBeNull();
+    expect(countryFromAirport("XXXX")).toBeNull();
+    expect(countryFromAirport(null)).toBeNull();
+  });
+
+  it("flags a departure from Canada or Mexico", () => {
+    expect(originAbroad("YYZ")).toMatchObject({ country: "CA", code: "YYZ" });
+    expect(originAbroad("yul")?.country).toBe("CA");
+    expect(originAbroad("ORD")).toBeNull();
   });
 });

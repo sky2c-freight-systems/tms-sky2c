@@ -33,8 +33,16 @@ const PORTS: PortEntry[] = [
   { code: "4701", name: "John F. Kennedy Airport, NY", state: "NY", keys: ["KENNEDY", "JFK"], codes: ["JFK"], airport: true },
   { code: "4701", name: "John F. Kennedy Airport, NY", state: "NY", keys: ["NEW YORK"], codes: ["USNYC"], modes: ["air"], airport: true },
   { code: "4601", name: "New York/Newark Area, NJ", state: "NJ", keys: ["NEWARK", "ELIZABETH"], codes: ["EWR", "USEWR"], needsState: true },
-  { code: "0401", name: "Boston, MA", state: "MA", keys: ["BOSTON"], codes: ["BOS", "USBOS"] },
-  { code: "1101", name: "Philadelphia, PA", state: "PA", keys: ["PHILADELPHIA"], codes: ["PHL", "USPHL"] },
+  { code: "0417", name: "Logan Airport, Boston, MA", state: "MA", keys: ["LOGAN", "BOSTON LOGAN", "BOSTON AIRPORT"], codes: ["BOS"], airport: true },
+  { code: "0417", name: "Logan Airport, Boston, MA", state: "MA", keys: ["BOSTON"], codes: ["USBOS"], modes: ["air"], airport: true },
+  { code: "0401", name: "Boston, MA", state: "MA", keys: ["BOSTON"], codes: ["USBOS"], modes: ["sea", "land"] },
+  { code: "1108", name: "Philadelphia Intl Airport, PA", state: "PA", keys: ["PHILADELPHIA INTL", "PHILADELPHIA AIRPORT"], codes: ["PHL"], airport: true },
+  { code: "1108", name: "Philadelphia Intl Airport, PA", state: "PA", keys: ["PHILADELPHIA"], codes: ["USPHL"], modes: ["air"], airport: true },
+  { code: "1101", name: "Philadelphia, PA", state: "PA", keys: ["PHILADELPHIA"], codes: ["USPHL"], modes: ["sea", "land"] },
+  { code: "1512", name: "Charlotte, NC", state: "NC", keys: ["CHARLOTTE"], codes: ["CLT", "USCLT"], needsState: true },
+  { code: "1709", name: "Hartsfield Airport, Atlanta, GA", state: "GA", keys: ["HARTSFIELD", "ATLANTA AIRPORT", "ATLANTA INTL"], codes: ["ATL"], airport: true },
+  { code: "1709", name: "Hartsfield Airport, Atlanta, GA", state: "GA", keys: ["ATLANTA"], codes: ["USATL"], modes: ["air"], airport: true },
+  { code: "1704", name: "Atlanta, GA", state: "GA", keys: ["ATLANTA"], codes: ["USATL"], modes: ["sea", "land"] },
   { code: "1303", name: "Baltimore, MD", state: "MD", keys: ["BALTIMORE"], codes: ["USBAL"] },
   { code: "1401", name: "Norfolk-Newport News, VA", state: "VA", keys: ["NORFOLK", "NEWPORT NEWS"], codes: ["USORF"] },
   { code: "1601", name: "Charleston, SC", state: "SC", keys: ["CHARLESTON"], codes: ["USCHS"], needsState: true },
@@ -54,7 +62,10 @@ const PORTS: PortEntry[] = [
   { code: "2304", name: "Laredo, TX", state: "TX", keys: ["LAREDO"], codes: ["USLRD"] },
   { code: "2402", name: "El Paso, TX", state: "TX", keys: ["EL PASO"], codes: ["USELP"] },
   { code: "3901", name: "Chicago, IL (incl. O'Hare)", state: "IL", keys: ["CHICAGO", "O HARE", "OHARE"], codes: ["ORD", "USCHI"] },
+  { code: "3807", name: "Detroit Metropolitan Airport, MI", state: "MI", keys: ["DETROIT METRO", "DETROIT METROPOLITAN", "DETROIT AIRPORT"], codes: ["DTW"], airport: true },
+  { code: "3807", name: "Detroit Metropolitan Airport, MI", state: "MI", keys: ["DETROIT"], codes: ["USDTW"], modes: ["air"], airport: true },
   { code: "3801", name: "Detroit, MI", state: "MI", keys: ["DETROIT"], modes: ["sea", "land"] },
+  { code: "4101", name: "Cleveland, OH", state: "OH", keys: ["CLEVELAND"], codes: ["CLE", "USCLE"] },
   { code: "2006", name: "Memphis, TN", state: "TN", keys: ["MEMPHIS"], codes: ["MEM", "USMEM"] },
   { code: "4115", name: "Louisville, KY", state: "KY", keys: ["LOUISVILLE"], codes: ["SDF"] },
   { code: "4102", name: "Cincinnati, OH", state: "OH", keys: ["CINCINNATI"] },
@@ -69,6 +80,7 @@ export interface PortMatch {
   code: string;
   name: string;
   airport: boolean;
+  state: string;
 }
 
 interface Place {
@@ -95,6 +107,40 @@ const FOREIGN_PORTS: PortEntry[] = [
   { code: "74990", name: "Tema, Ghana", state: "GH", keys: ["TEMA"], codes: ["GHTEM"] },
 ];
 
+const FOREIGN_AIRPORTS: Record<string, string> = {
+  AMM: "JO", AMS: "NL", AMD: "IN", ARN: "SE", ATH: "GR", AUH: "AE", BAH: "BH", BCN: "ES", BKK: "TH", BLR: "IN", BOG: "CO",
+  BOM: "IN", BRU: "BE", BUD: "HU", CAI: "EG", CAN: "CN", CCU: "IN", CDG: "FR", CGK: "ID", CMB: "LK", COK: "IN",
+  CPH: "DK", DAC: "BD", DEL: "IN", DMM: "SA", DOH: "QA", DUB: "IE", DWC: "AE", DXB: "AE", FCO: "IT", FRA: "DE",
+  GRU: "BR", GUM: "GU", HAN: "VN", HEL: "FI", HKG: "HK", HND: "JP", HYD: "IN", ICN: "KR", ISB: "PK", IST: "TR",
+  EBL: "IQ", JED: "SA", JNB: "ZA", KHI: "PK", KIX: "JP", KTM: "NP", KUL: "MY", KWI: "KW", LGW: "GB", LHE: "PK", LHR: "GB",
+  LIM: "PE", LIS: "PT", LOS: "NG", MAA: "IN", MAD: "ES", MAN: "GB", MBA: "KE", MCT: "OM", MEL: "AU", MEX: "MX", MNL: "PH", NAP: "IT",
+  MUC: "DE", MXP: "IT", NBO: "KE", NRT: "JP", OSL: "NO", OTP: "RO", PEK: "CN", PRG: "CZ", PVG: "CN", RUH: "SA",
+  SCL: "CL", SEL: "KR", SGN: "VN", SHJ: "AE", SIN: "SG", SKT: "PK", SYD: "AU", SZX: "CN", TLV: "IL", TPE: "TW", VIE: "AT",
+  WAW: "PL", YUL: "CA", YVR: "CA", YYC: "CA", YYZ: "CA", YOW: "CA", YWG: "CA", YHZ: "CA", YEG: "CA", ZRH: "CH",
+  GDL: "MX", MTY: "MX", ZNZ: "TZ",
+};
+
+const US_AIRPORT_CODES = new Set(PORTS.flatMap((p) => (p.codes ?? []).filter((c) => /^[A-Z]{3}$/.test(c))));
+
+function airportTokens(text: string | null | undefined): string[] {
+  const tokens = (text ?? "").toUpperCase().split(/[^A-Z]+/).filter(Boolean);
+  const codes = tokens.filter((t) => t !== "OR" && t !== "AND");
+  return codes.length > 0 && codes.every((t) => t.length === 3) ? codes : [];
+}
+
+export function countryFromAirport(text: string | null | undefined): { country: string; code: string } | null {
+  const found = airportTokens(text)
+    .map((code) => ({ code, country: FOREIGN_AIRPORTS[code] ?? (US_AIRPORT_CODES.has(code) ? "US" : "") }))
+    .filter((a) => a.country);
+  if (found.length === 0 || !found.every((a) => a.country === found[0].country)) return null;
+  return found[0];
+}
+
+export function originAbroad(text: string | null | undefined): { country: string; code: string } | null {
+  const hit = countryFromAirport(text);
+  return hit && (hit.country === "CA" || hit.country === "MX") ? hit : null;
+}
+
 function modeOf(motCode: string): Mode | "" {
   if (motCode.startsWith("4")) return "air";
   if (motCode.startsWith("1")) return "sea";
@@ -107,16 +153,16 @@ function words(v: string): string {
 }
 
 function match(list: PortEntry[], place: Place, region: string, mode: Mode | ""): PortMatch | null {
-  const fits = (p: PortEntry) =>
-    (!p.modes || (mode !== "" && p.modes.includes(mode))) && (region ? region === p.state : !p.needsState);
+  const modeOk = (p: PortEntry) => !p.modes || (mode !== "" && p.modes.includes(mode));
+  const fits = (p: PortEntry) => modeOk(p) && (region ? region === p.state : !p.needsState);
   const pick = (hits: PortEntry[]) =>
-    hits.length > 0 && hits.every((p) => p.code === hits[0].code) ? { code: hits[0].code, name: hits[0].name, airport: !!hits[0].airport } : null;
+    hits.length > 0 && hits.every((p) => p.code === hits[0].code) ? { code: hits[0].code, name: hits[0].name, airport: !!hits[0].airport, state: hits[0].state } : null;
 
   const name = (place.name ?? "").trim();
   const codes = [place.code ?? "", name, name.match(/\(([A-Za-z]{3,5})\)/)?.[1] ?? ""]
     .map((c) => c.trim().toUpperCase())
     .filter(Boolean);
-  const byCode = list.filter((p) => fits(p) && p.codes?.some((c) => codes.includes(c)));
+  const byCode = list.filter((p) => modeOk(p) && (!region || region === p.state) && p.codes?.some((c) => codes.includes(c)));
   if (byCode.length > 0) return pick(byCode);
 
   const text = words(name);

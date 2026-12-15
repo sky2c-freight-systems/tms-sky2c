@@ -8,7 +8,6 @@ import { summarizeAesStatus } from "@/lib/aes/aesStatus";
 import AesHandoffClient from "./AesHandoffClient";
 import AesAuditPanel from "./AesAuditPanel";
 
-// Always render fresh.
 export const dynamic = "force-dynamic";
 
 interface PageProps {
@@ -27,14 +26,12 @@ export default async function ShipmentAesPage({ params, searchParams }: PageProp
   });
   if (!handoff) notFound();
 
-  // CBP return values (passed on as cbp_<name>).
   const rawOutcome = typeof query.aes_return === "string" ? query.aes_return : null;
   const outcome = rawOutcome === "success" || rawOutcome === "failure" || rawOutcome === "status" ? rawOutcome : null;
   const cbpParams: Array<[string, string]> = Object.entries(query)
     .filter(([k, v]) => k.startsWith("cbp_") && typeof v === "string")
     .map(([k, v]) => [k.slice(4), v as string]);
 
-  // Audit history and the matching filing for a CBP return. Must not break the page.
   let audit: { submissions: SubmissionView[]; events: EventView[] } | null = null;
   let verified: SubmissionView | null = null;
   try {
@@ -83,6 +80,7 @@ export default async function ShipmentAesPage({ params, searchParams }: PageProp
         verifiedReturn={verified}
         statusSummary={audit ? summarizeAesStatus(audit.submissions) : null}
         filerId={handoff.config.filerId}
+        testFill={query.testFill === "1" && handoff.config.environment === "cert"}
       />
 
       <div className="mt-8">

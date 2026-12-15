@@ -9,8 +9,8 @@ import {
   toSrn,
   toUsStateCode,
 } from "@/lib/aes/codes";
-import { findExportPort, findUnladingPort, isAirportPlace } from "@/lib/aes/portCodes";
-import { airlineFromAwb } from "@/lib/aes/airlines";
+import { countryFromAirport, findExportPort, findUnladingPort, isAirportPlace, originAbroad } from "@/lib/aes/portCodes";
+import { airlineForShipment, formatAwb } from "@/lib/aes/airlines";
 import { parsePartyText } from "@/lib/aes/partyText";
 import { DOMESTIC_TYPE_LABELS } from "@/lib/enumLabels";
 
@@ -80,6 +80,7 @@ export interface AesShipmentInput {
   grossWeightLbs?: number | null;
   carrierPicklist: string | null;
   zohoAwb?: string | null;
+  zohoEtd?: Date | null;
   consigneeDetails?: string | null;
   palletsDimensions?: string | null;
 }
@@ -175,7 +176,14 @@ export function deriveModeOfTransport(
   const label = DOMESTIC_TYPE_LABELS[s.domesticType] ?? s.domesticType;
   const c = hasContainers;
   if (s.domesticType === "DOMESTIC_AIR") return { code: c ? "41" : "40", reason: `Domestic Type (${label})` };
+  const abroad = originAbroad(ctx.originPort?.name);
+  if (abroad) {
+    const where = abroad.country === "CA" ? "Canada" : "Mexico";
+    return { code: c ? "31" : "30", reason: `Flies from ${abroad.code} in ${where}, so the goods leave the US by truck` };
+  }
   const dest = ctx.destinationCountry ?? "";
+  const flies = isAirportPlace(ctx.originPort) || !!toAesText(s.zohoAwb);
+  if (!dest && flies) return { code: c ? "41" : "40", reason: isAirportPlace(ctx.originPort) ? "Origin Port is an airport" : "AWB on the shipment" };
   if (!dest || dest === "CA" || dest === "MX" || dest === "US") {
     const to = dest === "CA" || dest === "MX" ? `, destination ${dest}` : "";
     if (s.domesticType === "RAIL" || s.domesticType === "MOTOR_RAIL") return { code: c ? "21" : "20", reason: `Domestic Type (${label})${to}` };
@@ -249,7 +257,8 @@ export function buildWeblinkFields(input: AesMappingInput): AesMappingResult {
   const textCountry = zc?.country ?? "";
   const ultimateCountry = recordCountry || textCountry;
   const destPortCountry = toCountryCode(input.destinationPort?.country);
-  const cod = ultimateCountry || destPortCountry || toCountryCode(s.country);
+  const destAirport = countryFromAirport(input.destinationPort?.name ?? s.destination);
+  const cod = ultimateCountry || destPortCountry || destAirport?.country || toCountryCode(s.country);
 
   const hasContainers = input.containers.some((c) => toAesText(c.containerNumber));
   const mot = deriveModeOfTransport(s, hasContainers, { destinationCountry: cod, originPort: input.originPort });
@@ -257,11 +266,12 @@ export function buildWeblinkFields(input: AesMappingInput): AesMappingResult {
   const vessel = mot.code.startsWith("1");
 
   const awb = toAesText(s.zohoAwb);
+  const airline = air ? airlineForShipment(s.zohoAwb, s.carrierPicklist) : null;
   const pro = toAesText(s.proNumber);
   const bol = toAesText(s.bolNumber);
-  const bn = air ? awb : vessel ? "" : pro || bol;
+  const bn = air ? (airline?.source === "awb" ? formatAwb(awb) ?? awb : awb) : vessel ? "" : pro || bol;
   put("Shipment", "BN", "Transportation reference (AWB/PRO/BOL)", bn,
-    air ? "AWB" : vessel ? "Ocean carrier's booking number" : pro ? "PRO Number" : bol ? "BOL Number" : "PRO / BOL Number", {
+    air ? (airline?.source === "tracking" ? `${airline.name} tracking number (Zoho AWB field)` : "AWB") : vessel ? "Ocean carrier's booking number" : pro ? "PRO Number" : bol ? "BOL Number" : "PRO / BOL Number", {
       note: bn ? undefined
         : air ? "No AWB on the shipment: fill in AESDirect"
         : vessel ? "Fill in AESDirect: the ocean carrier's booking number"
@@ -272,19 +282,23 @@ export function buildWeblinkFields(input: AesMappingInput): AesMappingResult {
   const usppiCountry = usppi ? toCountryCode(usppi.country) || "US" : "US";
   const usppiState = usppi ? toUsStateCode(usppi.state) : "";
 
+  const listedPort = input.portOfExportCode ? null : findExportPort(input.originPort, mot.code);
   const pickupState = toUsStateCode(input.pickupLocation?.state);
   const portState = toUsStateCode(input.originPort?.state);
-  const originState = pickupState || portState;
+  const listedState = listedPort?.state ?? "";
+  const originState = pickupState || portState || listedState;
   const fromText = (l?: AesLocation | null) => (l && l.matched === false ? ", from the text" : "");
   put("Shipment", "ST", "U.S. state of origin", originState,
     pickupState ? `Pickup Location state ("${toAesText(input.pickupLocation?.state)}"${fromText(input.pickupLocation)})`
       : portState ? `Origin Port state ("${toAesText(input.originPort?.state)}"${fromText(input.originPort)})`
+      : listedState ? `Port of export state (${listedPort?.name})`
       : "Pickup Location / Origin Port state", {
       required: true,
-      note: originState ? undefined : "No US state found for the Pickup Location or Origin Port",
+      derived: !pickupState && !portState && !!listedState,
+      note: originState ? (!pickupState && !portState ? "State of the departure port; use the state where the goods start their trip if different" : undefined)
+        : "No US state found for the Pickup Location or Origin Port",
     });
 
-  const listedPort = input.portOfExportCode ? null : findExportPort(input.originPort, mot.code);
   const poe = input.portOfExportCode || listedPort?.code || "";
   const originName = toAesText(input.originPort?.name);
   put("Shipment", "POE", "Port of export (Schedule D)", poe,
@@ -295,6 +309,7 @@ export function buildWeblinkFields(input: AesMappingInput): AesMappingResult {
       derived: !!listedPort,
       note: input.portOfExportCode ? undefined
         : listedPort ? "Matched by port name, please confirm"
+        : originAbroad(originName) ? `The flight leaves from ${originAbroad(originName)?.code}: pick the US border port where the truck crosses in AESDirect`
         : originName ? `No Schedule D code found for "${originName}"${mot.code ? "" : " (mode of transport unknown)"}: pick the port in AESDirect`
         : "No Origin Port on the shipment: pick the port in AESDirect",
     });
@@ -303,11 +318,13 @@ export function buildWeblinkFields(input: AesMappingInput): AesMappingResult {
     recordCountry ? `Consignee country ("${toAesText(ultimate?.country)}")`
       : textCountry ? ZC_SOURCE
       : destPortCountry ? `Destination Port country ("${toAesText(input.destinationPort?.country)}"${fromText(input.destinationPort)})`
+      : destAirport ? `Destination airport "${destAirport.code}" (built-in airport list)`
       : `Shipment country ("${toAesText(s.country)}")`, {
       required: true,
-      derived: !recordCountry && !!textCountry,
+      derived: !recordCountry && (!!textCountry || (!destPortCountry && !!destAirport)),
       warning: cod === "US",
-      note: cod === "US" ? "Destination is the US — AES applies to exports only" : undefined,
+      note: cod === "US" ? "Destination is the US — AES applies to exports only"
+        : !recordCountry && !textCountry && !destPortCountry && destAirport ? "Country of the destination airport, please confirm" : undefined,
     });
   if (cod === "US") advisories.push("The destination is the US. AES filings are only for exports. Check the consignee or shipment country.");
   if (cod === "CA") advisories.push("Destination is Canada. Most exports to Canada don't need an AES filing unless a license is needed. Check before filing.");
@@ -323,8 +340,9 @@ export function buildWeblinkFields(input: AesMappingInput): AesMappingResult {
       note: pou ? (listedPou ? "Matched by port name, please confirm" : undefined) : "Needed for vessel exports only: pick it in AESDirect",
     });
 
-  const exportDate = s.shipAt ?? s.pickupScheduleAt ?? s.preferredPickupAt ?? s.etaAt;
-  const exportDateSource = s.shipAt ? "Pickup Date" : s.pickupScheduleAt ? "Pickup Schedule Time" : s.preferredPickupAt ? "Preferred Pickup Date" : "ETA";
+  const etd = air ? s.zohoEtd ?? null : null;
+  const exportDate = etd ?? s.shipAt ?? s.pickupScheduleAt ?? s.preferredPickupAt ?? s.etaAt;
+  const exportDateSource = etd ? "ETD (flight departure)" : s.shipAt ? "Pickup Date" : s.pickupScheduleAt ? "Pickup Schedule Time" : s.preferredPickupAt ? "Preferred Pickup Date" : "ETA";
   const startOfToday = Date.UTC(input.today.getUTCFullYear(), input.today.getUTCMonth(), input.today.getUTCDate());
   const inPast = !!exportDate && exportDate.getTime() < startOfToday;
   put("Shipment", "EDA", "Estimated date of export", formatAesDate(exportDate), exportDateSource, {
@@ -339,33 +357,38 @@ export function buildWeblinkFields(input: AesMappingInput): AesMappingResult {
     note: `${MOT_LABELS[mot.code]}. AES wants the mode the goods leave the US on: change it in AESDirect if it differs`,
   });
 
-  const airline = air ? airlineFromAwb(s.zohoAwb) : null;
+  const airlineFrom = airline?.source === "awb" ? `AWB prefix ${airline.prefix}`
+    : airline?.source === "tracking" ? `${airline.name} tracking number`
+    : airline ? `Carrier-Name "${toAesText(s.carrierPicklist)}" (Zoho)` : "";
+  const airlineNote = airline?.source === "awb" ? "From the AWB number, please confirm"
+    : airline?.source === "tracking" ? "From the tracking number, please confirm"
+    : "From the Zoho Carrier-Name, please confirm";
   const carrierName = vessel ? "" : toAesText(input.carrier?.name) || toAesText(s.carrierPicklist);
   const carrierSource = toAesText(input.carrier?.name) ? "Carrier" : "Carrier-Name (Zoho)";
   const scac = toAesText(input.carrier?.scac).toUpperCase();
   const carrierScac = !vessel && /^[A-Z]{2,4}$/.test(scac) ? scac : "";
   put("Shipment", "SCAC", air ? "Carrier IATA code" : "Carrier SCAC code",
     air ? airline?.iata ?? "" : carrierScac,
-    air ? (airline ? `AWB prefix ${airline.prefix} (${airline.name})` : "AWB prefix")
+    air ? (airline ? `${airlineFrom} (${airline.name})` : "AWB prefix")
       : vessel ? "Ocean carrier"
       : carrierScac ? "Carrier (SCAC on the client record)" : "Carrier", {
       required: true,
       notInTms: true,
       derived: air,
       note: air
-        ? airline ? "From the AWB number, please confirm" : awb ? "AWB prefix isn't in the built-in airline list: fill in AESDirect" : "No AWB on the shipment: fill in AESDirect"
+        ? airline ? airlineNote : awb ? "AWB prefix isn't in the built-in airline list: fill in AESDirect" : "No AWB on the shipment: fill in AESDirect"
         : vessel ? "Fill in AESDirect: the ocean carrier's SCAC (the TMS Carrier is the pickup trucker)"
         : carrierScac ? undefined
         : input.carrier ? "Add the SCAC on the Carrier's client record, or fill in AESDirect"
         : "No Carrier on the shipment: fill in AESDirect",
     });
   put("Shipment", "VN", "Conveyance / carrier name", air ? airline?.name ?? "" : carrierName,
-    air ? (airline ? `AWB prefix ${airline.prefix}` : "Airline") : vessel ? "Vessel name" : carrierName ? carrierSource : "Carrier", {
+    air ? (airline ? airlineFrom : "Airline") : vessel ? "Vessel name" : carrierName ? carrierSource : "Carrier", {
       required: true,
       notInTms: true,
       derived: air,
       note: air
-        ? airline ? "Airline from the AWB number, please confirm" : "Fill in AESDirect: the airline name"
+        ? airline ? airlineNote : "Fill in AESDirect: the airline name"
         : vessel ? "Fill in AESDirect: the vessel name"
         : carrierName ? undefined : "No Carrier on the shipment: fill in AESDirect",
     });
