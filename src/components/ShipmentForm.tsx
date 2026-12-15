@@ -24,6 +24,7 @@ import {
   type ExtraFieldKey,
 } from "@/lib/shipmentZohoSections";
 import { getLayout, layoutsForShipment, type LayoutField } from "@/lib/zohoLayouts";
+import { statusesForLayout } from "@/lib/zohoLayoutStatuses";
 import {
   COLUMN_FOR_ZOHO_FIELD,
   layoutFormValuesToBody,
@@ -747,6 +748,15 @@ export default function ShipmentForm({ mode, fileNumber, initialValues, lockDome
   // stays visible as its own option.
   const layoutOptions = layoutsForShipment(!!values.parentId, values.zohoDepartmentId).map((l) => ({ value: l.name, label: l.name }));
   if (values.zohoLayoutName && !layoutOptions.some((o) => o.value === values.zohoLayoutName)) layoutOptions.push({ value: values.zohoLayoutName, label: values.zohoLayoutName });
+  // The layout's own Zoho statuses, in Zoho's order (every status when there's no layout).
+  // A current status outside that list (set before the layout changed) stays as an option.
+  const layoutStatuses = statusesForLayout(values.zohoLayoutName);
+  const statusOptions = layoutStatuses
+    ? layoutStatuses.map((s) => ({ value: s, label: SHIPMENT_STATUS_LABELS[s] ?? s }))
+    : toOptions(SHIPMENT_STATUS_LABELS);
+  if (values.status && !statusOptions.some((o) => o.value === values.status)) {
+    statusOptions.push({ value: values.status, label: SHIPMENT_STATUS_LABELS[values.status] ?? values.status });
+  }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
@@ -765,7 +775,7 @@ export default function ShipmentForm({ mode, fileNumber, initialValues, lockDome
             label="Status"
             value={values.status}
             onChange={(v) => set("status", v)}
-            options={toOptions(SHIPMENT_STATUS_LABELS)}
+            options={statusOptions}
           />
         )}
         <SelectField
