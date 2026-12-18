@@ -26,7 +26,6 @@ interface ShipmentRow {
   zohoLayoutName: string | null;
   /** Zoho "Ref Number"; null until the ticket has synced since layouts were added. */
   refNumber: string | null;
-  parentFileNumber?: string | null;
   /** Child shipments (Dispatch, Booking, ... tickets raised from this one); only on top-level rows. */
   children?: ShipmentRow[];
 }
@@ -108,7 +107,6 @@ export default function ShipmentsPage() {
   }, [q, status, domesticType, page, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const filtering = !!(q.trim() || status || domesticType);
 
   async function handleStatusChange(row: ShipmentRow, newStatus: string) {
     const previous = row.status;
@@ -190,16 +188,7 @@ export default function ShipmentsPage() {
                 Invoices ({s.invoiceCount})
               </Link>
             )}
-            {!opts.isChild && s.parentFileNumber && (
-              <Link
-                href={`/shipments/${s.parentFileNumber}`}
-                className="ml-2 inline-block rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300"
-                title="Child shipment; its parent has a different status or type"
-              >
-                child of {s.parentFileNumber}
-              </Link>
-            )}
-            {(opts.isChild || s.parentFileNumber) && s.zohoLayoutName && (
+            {opts.isChild && s.zohoLayoutName && (
               <span className="ml-2 inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-950 dark:text-blue-300">
                 {s.zohoLayoutName}
               </span>
@@ -327,7 +316,7 @@ export default function ShipmentsPage() {
           <tbody>
             {rows.map((s) => {
               const kids = s.children ?? [];
-              const isOpen = filtering ? !expanded.has(s.id) : expanded.has(s.id);
+              const isOpen = expanded.has(s.id);
               return (
                 <Fragment key={s.id}>
                   {renderRow(s, { childCount: kids.length, isOpen })}

@@ -85,28 +85,19 @@ export async function GET(request: Request) {
     ];
   }
 
-  // Every filter matches each shipment's own values; a matching child whose parent doesn't match gets its own row.
-  const matchWhere: Prisma.DomesticWarehouseShipmentWhereInput = { AND: [where, filterWhere] };
+  // Status/type filters apply to the parent only; a search that matches a child brings in its parent.
   const isTopLevel: Prisma.DomesticWarehouseShipmentWhereInput = {
     OR: [{ parentId: null }, { parentId: { isSet: false } }],
   };
-  let topLevelWhere: Prisma.DomesticWarehouseShipmentWhereInput = { AND: [matchWhere, isTopLevel] };
-  if (Object.keys(where).length > 0 || Object.keys(filterWhere).length > 0) {
+  let topLevelWhere: Prisma.DomesticWarehouseShipmentWhereInput = { AND: [where, filterWhere, isTopLevel] };
+  if (q) {
     const matchingChildren = await prisma.domesticWarehouseShipment.findMany({
-      where: { AND: [matchWhere, { parentId: { not: null } }] },
-      select: { id: true, parentId: true },
+      where: { AND: [where, { parentId: { not: null } }] },
+      select: { parentId: true },
     });
     const parentIds = [...new Set(matchingChildren.map((c) => c.parentId as string))];
-    const matchingParents = parentIds.length
-      ? await prisma.domesticWarehouseShipment.findMany({
-          where: { AND: [matchWhere, isTopLevel, { id: { in: parentIds } }] },
-          select: { id: true },
-        })
-      : [];
-    const shownParentIds = new Set(matchingParents.map((p) => p.id));
-    const ownRowChildIds = matchingChildren.filter((c) => !shownParentIds.has(c.parentId as string)).map((c) => c.id);
-    if (ownRowChildIds.length) {
-      topLevelWhere = { AND: [matchWhere, { OR: [isTopLevel, { id: { in: ownRowChildIds } }] }] };
+    if (parentIds.length) {
+      topLevelWhere = { AND: [isTopLevel, filterWhere, { OR: [where, { id: { in: parentIds } }] }] };
     }
   }
 
@@ -121,19 +112,11 @@ export async function GET(request: Request) {
   ]);
   const children = parents.length
     ? await prisma.domesticWarehouseShipment.findMany({
-        where: { AND: [matchWhere, { parentId: { in: parents.map((p) => p.id) } }] },
+        where: { parentId: { in: parents.map((p) => p.id) } },
         orderBy: { createdAt: "asc" },
       })
     : [];
   const items = [...parents, ...children];
-  const ownRowParentIds = [...new Set(parents.map((p) => p.parentId).filter((id): id is string => !!id))];
-  const ownRowParents = ownRowParentIds.length
-    ? await prisma.domesticWarehouseShipment.findMany({
-        where: { id: { in: ownRowParentIds } },
-        select: { id: true, fileNumber: true },
-      })
-    : [];
-  const parentFileNumberById = new Map(ownRowParents.map((p) => [p.id, p.fileNumber]));
 
   const clientIds = new Set<string>();
   for (const s of items) {
@@ -183,7 +166,6 @@ export async function GET(request: Request) {
   });
   const data = parents.map((p) => ({
     ...toRow(p),
-    parentFileNumber: p.parentId ? (parentFileNumberById.get(p.parentId) ?? null) : null,
     children: children.filter((c) => c.parentId === p.id).map(toRow),
   }));
 
