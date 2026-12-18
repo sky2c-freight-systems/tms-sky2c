@@ -26,6 +26,7 @@ interface ShipmentRow {
   zohoLayoutName: string | null;
   /** Zoho "Ref Number"; null until the ticket has synced since layouts were added. */
   refNumber: string | null;
+  parentFileNumber?: string | null;
   /** Child shipments (Dispatch, Booking, ... tickets raised from this one); only on top-level rows. */
   children?: ShipmentRow[];
 }
@@ -59,6 +60,7 @@ export default function ShipmentsPage() {
   const [rows, setRows] = useState<ShipmentRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [statusSavingId, setStatusSavingId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
@@ -82,10 +84,18 @@ export default function ShipmentsPage() {
         if (status) params.set("status", status);
         if (domesticType) params.set("domesticType", domesticType);
         const res = await fetch(`/api/shipments?${params.toString()}`);
-        if (res.ok && !cancelled) {
-          const data = await res.json();
-          setRows(data.items);
-          setTotal(data.total);
+        if (cancelled) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (cancelled) return;
+        setRows(data.items);
+        setTotal(data.total);
+        setLoadError(false);
+      } catch {
+        if (!cancelled) {
+          setRows([]);
+          setTotal(0);
+          setLoadError(true);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -98,6 +108,7 @@ export default function ShipmentsPage() {
   }, [q, status, domesticType, page, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const filtering = !!(q.trim() || status || domesticType);
 
   async function handleStatusChange(row: ShipmentRow, newStatus: string) {
     const previous = row.status;
@@ -179,7 +190,16 @@ export default function ShipmentsPage() {
                 Invoices ({s.invoiceCount})
               </Link>
             )}
-            {opts.isChild && s.zohoLayoutName && (
+            {!opts.isChild && s.parentFileNumber && (
+              <Link
+                href={`/shipments/${s.parentFileNumber}`}
+                className="ml-2 inline-block rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300"
+                title="Child shipment; its parent has a different status or type"
+              >
+                child of {s.parentFileNumber}
+              </Link>
+            )}
+            {(opts.isChild || s.parentFileNumber) && s.zohoLayoutName && (
               <span className="ml-2 inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-950 dark:text-blue-300">
                 {s.zohoLayoutName}
               </span>
@@ -307,7 +327,7 @@ export default function ShipmentsPage() {
           <tbody>
             {rows.map((s) => {
               const kids = s.children ?? [];
-              const isOpen = expanded.has(s.id);
+              const isOpen = filtering ? !expanded.has(s.id) : expanded.has(s.id);
               return (
                 <Fragment key={s.id}>
                   {renderRow(s, { childCount: kids.length, isOpen })}
@@ -318,7 +338,7 @@ export default function ShipmentsPage() {
             {!loading && rows.length === 0 && (
               <tr>
                 <td colSpan={10} className="px-3 py-6 text-center text-zinc-500">
-                  No shipments found.
+                  {loadError ? "Couldn't load shipments. Please try again." : "No shipments found."}
                 </td>
               </tr>
             )}

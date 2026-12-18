@@ -48,9 +48,10 @@ export async function GET(request: Request) {
   const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
   const pageSize = Math.min(200, Math.max(1, Number(searchParams.get("pageSize") ?? "50") || 50));
 
+  const filterWhere: Prisma.DomesticWarehouseShipmentWhereInput = {};
+  if (isShipmentStatus(statusParam)) filterWhere.status = statusParam;
+  if (isDomesticType(domesticTypeParam)) filterWhere.domesticType = domesticTypeParam;
   const where: Prisma.DomesticWarehouseShipmentWhereInput = {};
-  if (isShipmentStatus(statusParam)) where.status = statusParam;
-  if (isDomesticType(domesticTypeParam)) where.domesticType = domesticTypeParam;
   if (q) {
     // ZohoSync links to a shipment only by the fileNumber string (no real relation — see
     // schema header comment), so a ticket-number/id match has to be resolved as a
@@ -84,20 +85,28 @@ export async function GET(request: Request) {
     ];
   }
 
-  // The table lists top-level shipments only, each with its child shipments nested under
-  // it. A filter that matches a child brings in its parent, so the child stays findable.
+  // Every filter matches each shipment's own values; a matching child whose parent doesn't match gets its own row.
+  const matchWhere: Prisma.DomesticWarehouseShipmentWhereInput = { AND: [where, filterWhere] };
   const isTopLevel: Prisma.DomesticWarehouseShipmentWhereInput = {
     OR: [{ parentId: null }, { parentId: { isSet: false } }],
   };
-  let topLevelWhere: Prisma.DomesticWarehouseShipmentWhereInput = { AND: [where, isTopLevel] };
-  if (Object.keys(where).length > 0) {
+  let topLevelWhere: Prisma.DomesticWarehouseShipmentWhereInput = { AND: [matchWhere, isTopLevel] };
+  if (Object.keys(where).length > 0 || Object.keys(filterWhere).length > 0) {
     const matchingChildren = await prisma.domesticWarehouseShipment.findMany({
-      where: { AND: [where, { parentId: { not: null } }] },
-      select: { parentId: true },
+      where: { AND: [matchWhere, { parentId: { not: null } }] },
+      select: { id: true, parentId: true },
     });
     const parentIds = [...new Set(matchingChildren.map((c) => c.parentId as string))];
-    if (parentIds.length) {
-      topLevelWhere = { AND: [isTopLevel, { OR: [where, { id: { in: parentIds } }] }] };
+    const matchingParents = parentIds.length
+      ? await prisma.domesticWarehouseShipment.findMany({
+          where: { AND: [matchWhere, isTopLevel, { id: { in: parentIds } }] },
+          select: { id: true },
+        })
+      : [];
+    const shownParentIds = new Set(matchingParents.map((p) => p.id));
+    const ownRowChildIds = matchingChildren.filter((c) => !shownParentIds.has(c.parentId as string)).map((c) => c.id);
+    if (ownRowChildIds.length) {
+      topLevelWhere = { AND: [matchWhere, { OR: [isTopLevel, { id: { in: ownRowChildIds } }] }] };
     }
   }
 
@@ -112,11 +121,19 @@ export async function GET(request: Request) {
   ]);
   const children = parents.length
     ? await prisma.domesticWarehouseShipment.findMany({
-        where: { parentId: { in: parents.map((p) => p.id) } },
+        where: { AND: [matchWhere, { parentId: { in: parents.map((p) => p.id) } }] },
         orderBy: { createdAt: "asc" },
       })
     : [];
   const items = [...parents, ...children];
+  const ownRowParentIds = [...new Set(parents.map((p) => p.parentId).filter((id): id is string => !!id))];
+  const ownRowParents = ownRowParentIds.length
+    ? await prisma.domesticWarehouseShipment.findMany({
+        where: { id: { in: ownRowParentIds } },
+        select: { id: true, fileNumber: true },
+      })
+    : [];
+  const parentFileNumberById = new Map(ownRowParents.map((p) => [p.id, p.fileNumber]));
 
   const clientIds = new Set<string>();
   for (const s of items) {
@@ -166,6 +183,7 @@ export async function GET(request: Request) {
   });
   const data = parents.map((p) => ({
     ...toRow(p),
+    parentFileNumber: p.parentId ? (parentFileNumberById.get(p.parentId) ?? null) : null,
     children: children.filter((c) => c.parentId === p.id).map(toRow),
   }));
 
