@@ -12,6 +12,9 @@ import { sendOrderConfirmationEmail } from "@/lib/orderConfirmationEmail";
 import { extraFieldsToPrismaData, extraFieldsZodShape } from "@/lib/shipmentZohoSections";
 import { asZohoFields, sanitizeZohoFields } from "@/lib/shipmentLayoutFields";
 import { escapeRegex } from "@/lib/mongoText";
+import { LAYOUT_GROUPS } from "@/lib/zohoLayouts";
+
+const DEPARTMENT_NAME_BY_ID = new Map(LAYOUT_GROUPS.map((g) => [g.zohoDepartmentId, g.department]));
 
 const DOMESTIC_TYPE_VALUES = Object.values(DomesticType) as [DomesticType, ...DomesticType[]];
 const SHIPMENT_STATUS_VALUES = Object.values(ShipmentStatus) as [ShipmentStatus, ...ShipmentStatus[]];
@@ -28,7 +31,7 @@ function isShipmentStatus(value: string | null): value is ShipmentStatus {
 }
 
 /**
- * GET /api/shipments?status=&domesticType=&q=&page=&pageSize=
+ * GET /api/shipments?status=&domesticType=&department=&q=&page=&pageSize=
  * List for the /shipments table and the "copy from an existing shipment" search on the
  * new-shipment flow. shipperId/consigneeId are plain ObjectId scalars (not Prisma
  * relations — see prisma/schema.prisma header comment), so shipper/consignee display
@@ -44,6 +47,8 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const statusParam = searchParams.get("status");
   const domesticTypeParam = searchParams.get("domesticType");
+  const departmentParam = searchParams.get("department");
+  const shipmentTypeParam = searchParams.get("shipmentType")?.trim().slice(0, 100) || null;
   const q = searchParams.get("q")?.trim() || undefined;
   const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
   const pageSize = Math.min(200, Math.max(1, Number(searchParams.get("pageSize") ?? "50") || 50));
@@ -51,6 +56,22 @@ export async function GET(request: Request) {
   const filterWhere: Prisma.DomesticWarehouseShipmentWhereInput = {};
   if (isShipmentStatus(statusParam)) filterWhere.status = statusParam;
   if (isDomesticType(domesticTypeParam)) filterWhere.domesticType = domesticTypeParam;
+  if (departmentParam === "NONE") {
+    filterWhere.OR = [{ zohoDepartmentId: null }, { zohoDepartmentId: { isSet: false } }];
+  } else if (departmentParam && DEPARTMENT_NAME_BY_ID.has(departmentParam)) {
+    filterWhere.zohoDepartmentId = departmentParam;
+  }
+  if (shipmentTypeParam) {
+    const typeFilter =
+      shipmentTypeParam === "NONE"
+        ? { $or: [{ "zohoFields.cf_shipment_type_1": null }, { "zohoFields.cf_shipment_type_1": "" }] }
+        : { "zohoFields.cf_shipment_type_1": shipmentTypeParam };
+    const typeRows = (await prisma.domesticWarehouseShipment.findRaw({
+      filter: { $and: [typeFilter, { $or: [{ parentId: null }, { parentId: { $exists: false } }] }] },
+      options: { projection: { _id: 1 } },
+    })) as unknown as { _id: { $oid: string } }[];
+    filterWhere.id = { in: typeRows.map((r) => r._id.$oid) };
+  }
   const where: Prisma.DomesticWarehouseShipmentWhereInput = {};
   if (q) {
     // ZohoSync links to a shipment only by the fileNumber string (no real relation — see
@@ -160,9 +181,11 @@ export async function GET(request: Request) {
     zohoTicketNumber: zohoTicketByFileNumber.get(s.fileNumber) ?? null,
     zohoTicketUrl: buildZohoTicketUrl(zohoTicketIdByFileNumber.get(s.fileNumber)),
     invoiceCount: invoiceCountByFileNumber.get(s.fileNumber) ?? 0,
+    departmentName: s.zohoDepartmentId ? (DEPARTMENT_NAME_BY_ID.get(s.zohoDepartmentId) ?? null) : null,
     quoteAmountCents: computeShipmentTotalChargesCents(s.dryRun, s.totalChargesCents),
     // Zoho "Ref Number" (cf_ref_number), kept in zohoFields — see src/lib/shipmentLayoutFields.ts.
     refNumber: (asZohoFields(s.zohoFields).cf_ref_number as string | null | undefined) ?? null,
+    shipmentType: (asZohoFields(s.zohoFields).cf_shipment_type_1 as string | null | undefined) || null,
   });
   const data = parents.map((p) => ({
     ...toRow(p),

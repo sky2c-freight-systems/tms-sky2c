@@ -46,9 +46,9 @@ function LoginForm() {
     <div className="flex min-h-screen items-center justify-center bg-surface px-4">
       <div className="w-full max-w-sm rounded-lg border border-border-light bg-white p-8 shadow-sm">
         <div className="mb-1 flex items-center gap-2">
-          <span className="inline-block h-3 w-3 rounded-full bg-brand" aria-hidden="true" />
+          <span className="inline-block h-3 w-3 rounded-full bg-accent" aria-hidden="true" />
           <h1 className="text-xl font-semibold text-navy">
-            Vhaul4u <span className="font-normal text-muted">TMS</span>
+            Sky2C <span className="font-normal text-muted">TMS</span>
           </h1>
         </div>
         <p className="mb-6 text-sm text-muted">Sign in to continue</p>

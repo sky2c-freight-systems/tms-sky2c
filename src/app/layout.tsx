@@ -14,8 +14,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Vhaul4u TMS",
-  description: "Vhaul4u TMS — Domestic Warehouse shipment management",
+  title: "Sky2C TMS",
+  description: "Sky2C TMS — Domestic Warehouse shipment management",
 };
 
 export default function RootLayout({

@@ -17,11 +17,11 @@ export default async function NavBar() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-navy-dark bg-navy shadow-sm">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-2.5">
-        <div className="flex items-center gap-6">
-          <Link href="/" className="flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight text-white">
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-brand" aria-hidden="true" />
-            Vhaul4u <span className="font-normal text-white/60">TMS</span>
+      <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3 xl:gap-5">
+          <Link href="/" className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm font-semibold tracking-tight text-white">
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-accent" aria-hidden="true" />
+            Sky2C <span className="font-normal text-white/60">TMS</span>
           </Link>
           <NavLinks />
         </div>
@@ -33,9 +33,9 @@ export default async function NavBar() {
             >
               {initialsFor(displayName)}
             </span>
-            <span className="hidden max-w-[10rem] truncate text-sm text-white/70 sm:inline">{displayName}</span>
+            <span className="hidden max-w-[10rem] truncate text-[13px] text-white/70 2xl:inline">{displayName}</span>
           </div>
-          <LogoutButton className="rounded-md px-3 py-1.5 text-sm font-medium text-white/80 transition hover:bg-white/10 hover:text-white disabled:opacity-60" />
+          <LogoutButton className="whitespace-nowrap rounded-lg px-2 py-1.5 text-[12px] font-medium text-white/80 transition hover:bg-white/10 hover:text-white disabled:opacity-60" />
         </div>
       </div>
     </header>

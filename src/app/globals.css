@@ -10,15 +10,7 @@
  */
 @custom-variant dark (&:where(.__never-enabled-dark-mode__, .__never-enabled-dark-mode__ *));
 
-/*
- * Vhaul4u TMS brand palette, sampled from https://www.vhaul4u.us/'s production
- * CSS bundle (header bar / CTA button / logo / text colors, not just its favicon):
- *   - brand (red)   #FF0000 — CTA buttons, primary actions, active states
- *   - navy          #002946 — header/footer bars, secondary buttons, logo mark
- *   - ink           #0a353b — headings/labels (their dark "text" color)
- *   - muted         #6c8689 — secondary/placeholder text
- *   - warning       #e35f31 — validation/error states (their actual error color)
- */
+/* Sky2C brand palette (sky2c.com): dark teal header, teal primary, lime accent. */
 :root {
   --background: #ffffff;
   --foreground: #000000;
@@ -30,15 +22,17 @@
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 
-  --color-brand: #FF0000;
-  --color-brand-dark: #CC0000;
-  --color-navy: #002946;
-  --color-navy-dark: #00192e;
-  --color-ink: #0a353b;
-  --color-muted: #6c8689;
+  --color-brand: #12545B;
+  --color-brand-dark: #0B3338;
+  --color-accent: #E6F23A;
+  --color-accent-dark: #D3E021;
+  --color-navy: #0E3A3F;
+  --color-navy-dark: #092A2E;
+  --color-ink: #0A2F33;
+  --color-muted: #5F7A7D;
   --color-warning: #e35f31;
-  --color-surface: #f5f7f7;
-  --color-border-light: #e4e6e8;
+  --color-surface: #F4F7F6;
+  --color-border-light: #E2E8E7;
 }
 
 body {

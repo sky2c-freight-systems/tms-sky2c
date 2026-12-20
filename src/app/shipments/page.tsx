@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { Fragment, useEffect, useState } from "react";
-import { DOMESTIC_TYPE_LABELS, SHIPMENT_STATUS_LABELS, toOptions } from "@/lib/enumLabels";
+import { Boxes, Building2, ChevronLeft, ChevronRight, ExternalLink, FileText, Filter, MapPin, Plus, Search } from "lucide-react";
+import { SHIPMENT_STATUS_LABELS, toOptions } from "@/lib/enumLabels";
+import { LAYOUT_GROUPS } from "@/lib/zohoLayouts";
 import { formatCents } from "@/lib/money";
 import LoadingOverlay from "@/components/LoadingOverlay";
 
@@ -10,23 +12,18 @@ interface ShipmentRow {
   id: string;
   fileNumber: string;
   status: string;
-  domesticType: string;
+  departmentName: string | null;
+  shipmentType: string | null;
   origin: string | null;
   destination: string | null;
   accountName: string | null;
-  totalChargesCents: number | null;
-  /** Dry Run figures + totalChargesCents summed — the same grand total the invoice shows. */
   quoteAmountCents: number | null;
   shipAt: string | null;
   zohoTicketNumber: string | null;
-  /** Deep link into the Zoho Desk agent console; null when the portal isn't configured. */
   zohoTicketUrl: string | null;
   invoiceCount: number;
-  /** Zoho layout of the ticket behind this shipment, e.g. "Dispatch to Warehouse". */
   zohoLayoutName: string | null;
-  /** Zoho "Ref Number"; null until the ticket has synced since layouts were added. */
   refNumber: string | null;
-  /** Child shipments (Dispatch, Booking, ... tickets raised from this one); only on top-level rows. */
   children?: ShipmentRow[];
 }
 
@@ -39,7 +36,32 @@ function formatDate(value: string | null): string {
 
 const PAGE_SIZE_OPTIONS = [50, 100, 150, 200];
 
-/** Updates one row's status wherever it sits — top level or nested as a child. */
+const DEPARTMENT_OPTIONS = [
+  ...LAYOUT_GROUPS.map((g) => ({ value: g.zohoDepartmentId, label: g.department })),
+  { value: "NONE", label: "No department" },
+];
+
+const SHIPMENT_TYPE_OPTIONS = [
+  ...["Non Consolidation", "Possible Consolidation", "Clubbed Shipment", "Consolidation Service", "Export", "Import"].map(
+    (v) => ({ value: v, label: v })
+  ),
+  { value: "NONE", label: "No shipment type" },
+];
+
+const DEPARTMENT_STYLES: Record<string, string> = {
+  "Air Ops": "bg-teal-600/10 text-teal-800 ring-teal-600/20",
+  "US Dispatch Team": "bg-amber-500/10 text-amber-700 ring-amber-500/20",
+  "US Air Booking": "bg-violet-500/10 text-violet-700 ring-violet-500/20",
+};
+
+function statusStyle(status: string): string {
+  if (status === "CLOSED" || status === "DELIVERED") return "bg-emerald-500/10 text-emerald-700 ring-emerald-500/25";
+  if (status === "CANCELLED" || status === "DUPLICATE") return "bg-rose-500/10 text-rose-700 ring-rose-500/25";
+  if (status === "ON_HOLD" || status === "ESCALATED") return "bg-amber-500/10 text-amber-700 ring-amber-500/25";
+  if (status === "OPEN") return "bg-slate-500/10 text-slate-700 ring-slate-500/25";
+  return "bg-teal-600/10 text-teal-800 ring-teal-600/25";
+}
+
 function setRowStatus(rows: ShipmentRow[], id: string, status: string): ShipmentRow[] {
   return rows.map((r) =>
     r.id === id
@@ -50,10 +72,28 @@ function setRowStatus(rows: ShipmentRow[], id: string, status: string): Shipment
   );
 }
 
+const glass = "rounded-2xl border border-white/70 bg-white/55 shadow-[0_8px_32px_rgba(15,23,42,0.06)] backdrop-blur-xl";
+const field =
+  "h-9 rounded-xl border border-slate-200/80 bg-white/70 px-3 text-[13px] text-slate-700 outline-none transition focus:border-brand/60 focus:ring-2 focus:ring-brand/15";
+
+function DepartmentBadge({ name }: { name: string | null }) {
+  if (!name) return <span className="text-slate-400">—</span>;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ring-1 ring-inset ${
+        DEPARTMENT_STYLES[name] ?? "bg-slate-500/10 text-slate-700 ring-slate-500/20"
+      }`}
+    >
+      {name}
+    </span>
+  );
+}
+
 export default function ShipmentsPage() {
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
-  const [domesticType, setDomesticType] = useState("");
+  const [department, setDepartment] = useState("");
+  const [shipmentType, setShipmentType] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
   const [rows, setRows] = useState<ShipmentRow[]>([]);
@@ -81,7 +121,8 @@ export default function ShipmentsPage() {
         const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
         if (q) params.set("q", q);
         if (status) params.set("status", status);
-        if (domesticType) params.set("domesticType", domesticType);
+        if (department) params.set("department", department);
+        if (shipmentType) params.set("shipmentType", shipmentType);
         const res = await fetch(`/api/shipments?${params.toString()}`);
         if (cancelled) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -104,7 +145,7 @@ export default function ShipmentsPage() {
       cancelled = true;
       clearTimeout(handle);
     };
-  }, [q, status, domesticType, page, pageSize]);
+  }, [q, status, department, shipmentType, page, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -120,11 +161,87 @@ export default function ShipmentsPage() {
       });
       if (!res.ok) throw new Error("Failed to update status");
     } catch {
-      // Revert on failure.
       setRows((prev) => setRowStatus(prev, row.id, previous));
     } finally {
       setStatusSavingId(null);
     }
+  }
+
+  function statusSelect(s: ShipmentRow) {
+    return (
+      <select
+        className={`h-6 w-32 cursor-pointer truncate rounded-full border-0 py-0 pl-2 pr-6 text-[11px] font-medium ring-1 ring-inset outline-none disabled:opacity-50 ${statusStyle(s.status)}`}
+        value={s.status}
+        disabled={statusSavingId === s.id}
+        onChange={(e) => handleStatusChange(s, e.target.value)}
+      >
+        {toOptions(SHIPMENT_STATUS_LABELS).map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+
+  function expandButton(s: ShipmentRow, count: number, isOpen: boolean) {
+    return (
+      <button
+        type="button"
+        onClick={() => toggleExpanded(s.id)}
+        className="inline-flex h-6 shrink-0 items-center rounded-lg pr-1 text-slate-500 transition hover:bg-slate-900/5 hover:text-slate-900"
+        title={isOpen ? "Hide child shipments" : `Show ${count} child shipment(s)`}
+        aria-expanded={isOpen}
+      >
+        <ChevronRight className={`h-4 w-4 transition-transform ${isOpen ? "rotate-90" : ""}`} />
+        <span className="text-[10.5px] tabular-nums">{count}</span>
+      </button>
+    );
+  }
+
+  function fileLinks(s: ShipmentRow) {
+    return (
+      <>
+        <Link href={`/shipments/${s.fileNumber}`} className="shrink-0 font-mono text-[11.5px] font-medium text-brand hover:underline">
+          {s.fileNumber}
+        </Link>
+        <Link
+          href={`/tracking/${s.fileNumber}`}
+          target="_blank"
+          className="shrink-0 text-slate-400 hover:text-brand"
+          title="Open the customer tracking page"
+        >
+          <MapPin className="h-3.5 w-3.5" />
+        </Link>
+        {s.invoiceCount > 0 && (
+          <Link
+            href={`/shipments/${s.fileNumber}/billing`}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-500/20 hover:bg-emerald-500/15"
+            title={`${s.invoiceCount} invoice(s) for this shipment`}
+          >
+            <FileText className="h-3 w-3" />
+            {s.invoiceCount}
+          </Link>
+        )}
+      </>
+    );
+  }
+
+  function ticketLink(s: ShipmentRow) {
+    if (s.zohoTicketNumber == null) return <span className="text-slate-400">—</span>;
+    if (!s.zohoTicketUrl) return <span>{s.zohoTicketNumber}</span>;
+    return (
+      <a
+        href={s.zohoTicketUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 text-brand hover:underline"
+        title="Open this ticket in Zoho Desk"
+      >
+        {s.zohoTicketNumber}
+        <ExternalLink className="h-3 w-3 opacity-60" />
+      </a>
+    );
   }
 
   function renderRow(
@@ -134,248 +251,293 @@ export default function ShipmentsPage() {
     return (
       <tr
         key={s.id}
-        className={`border-t border-zinc-100 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50 ${
-          opts.isChild ? "bg-zinc-50/60 dark:bg-zinc-900/40" : ""
-        }`}
+        className={`border-t border-slate-200/60 transition-colors hover:bg-white/70 ${opts.isChild ? "bg-slate-50/50" : ""}`}
       >
-        <td className={`px-3 py-2 ${opts.isChild ? "relative" : ""}`}>
-          <div className="flex items-center">
+        <td className={`px-2 py-1.5 ${opts.isChild ? "relative" : ""}`}>
+          <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
             {opts.isChild ? (
-              // Tree connector: a vertical line running down from the parent's arrow, with an
-              // elbow into this row; the last child's line stops at its elbow.
               <>
                 <span
                   aria-hidden
-                  className={`absolute left-[1.375rem] top-0 w-px bg-zinc-300 dark:bg-zinc-600 ${
-                    opts.isLastChild ? "h-1/2" : "h-full"
-                  }`}
+                  className={`absolute left-[1.3rem] top-0 w-px bg-slate-300 ${opts.isLastChild ? "h-1/2" : "h-full"}`}
                 />
-                <span aria-hidden className="absolute left-[1.375rem] top-1/2 h-px w-4 bg-zinc-300 dark:bg-zinc-600" />
-                <span className="mr-1 inline-block w-9 shrink-0" />
+                <span aria-hidden className="absolute left-[1.3rem] top-1/2 h-px w-3 bg-slate-300" />
+                <span className="inline-block w-7 shrink-0" />
               </>
             ) : opts.childCount ? (
-              <button
-                type="button"
-                onClick={() => toggleExpanded(s.id)}
-                className="mr-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 hover:text-zinc-800 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
-                title={opts.isOpen ? "Hide child shipments" : `Show ${opts.childCount} child shipment(s)`}
-                aria-expanded={opts.isOpen}
-              >
-                <svg viewBox="0 0 20 20" fill="currentColor" className={`h-3.5 w-3.5 transition-transform ${opts.isOpen ? "rotate-90" : ""}`}>
-                  <path d="M7.2 4.2a1 1 0 0 1 1.4 0l5 5a1 1 0 0 1 0 1.4l-5 5a1 1 0 1 1-1.4-1.4L11.5 10 7.2 5.6a1 1 0 0 1 0-1.4Z" />
-                </svg>
-              </button>
+              expandButton(s, opts.childCount, !!opts.isOpen)
             ) : (
-              <span className="mr-1 inline-block w-5 shrink-0" />
+              <span className="inline-block w-7 shrink-0" />
             )}
-            <Link href={`/shipments/${s.fileNumber}`} className="font-mono text-xs text-blue-600 hover:underline dark:text-blue-400">
-              {s.fileNumber}
-            </Link>
-            <Link
-              href={`/tracking/${s.fileNumber}`}
-              target="_blank"
-              className="ml-2 text-xs text-zinc-400 hover:text-blue-600 hover:underline"
-              title="Open the customer tracking page"
-            >
-              track
-            </Link>
-            {s.invoiceCount > 0 && (
-              <Link
-                href={`/shipments/${s.fileNumber}/billing`}
-                className="ml-2 inline-block rounded bg-green-50 px-1.5 py-0.5 text-[10px] font-medium text-green-700 hover:bg-green-100 dark:bg-green-950 dark:text-green-400"
-                title={`${s.invoiceCount} invoice(s) for this shipment`}
-              >
-                Invoices ({s.invoiceCount})
-              </Link>
-            )}
-            {opts.isChild && s.zohoLayoutName && (
-              <span className="ml-2 inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-950 dark:text-blue-300">
-                {s.zohoLayoutName}
-              </span>
-            )}
-            {!opts.isChild && !!opts.childCount && (
-              <span className="ml-2 text-[10px] text-zinc-400">{opts.childCount} child</span>
-            )}
+            {fileLinks(s)}
           </div>
         </td>
-        <td className="px-3 py-2 font-mono text-xs text-zinc-600 dark:text-zinc-400">{s.refNumber ?? "—"}</td>
-        <td className="px-3 py-2">
-          <select
-            className="rounded border border-zinc-300 bg-transparent px-1.5 py-1 text-xs disabled:opacity-50 dark:border-zinc-700"
-            value={s.status}
-            disabled={statusSavingId === s.id}
-            onChange={(e) => handleStatusChange(s, e.target.value)}
-          >
-            {toOptions(SHIPMENT_STATUS_LABELS).map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+        <td className="hidden px-2 py-1.5 font-mono text-[11.5px] text-slate-600 xl:table-cell">
+          {s.refNumber ?? "—"}
         </td>
-        <td className="px-3 py-2">{DOMESTIC_TYPE_LABELS[s.domesticType] ?? s.domesticType}</td>
-        <td className="px-3 py-2 text-zinc-500">{s.accountName ?? "—"}</td>
-        <td className="px-3 py-2 text-zinc-500">{s.origin ?? "—"}</td>
-        <td className="px-3 py-2 text-zinc-500">{s.destination ?? "—"}</td>
-        <td className="px-3 py-2 text-zinc-500">
-          {s.zohoTicketNumber == null ? (
-            "—"
-          ) : s.zohoTicketUrl ? (
-            <a
-              href={s.zohoTicketUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-600 hover:underline dark:text-blue-400"
-              title="Open this ticket in Zoho Desk"
-            >
-              {s.zohoTicketNumber}
-            </a>
-          ) : (
-            s.zohoTicketNumber
+        <td className="px-2 py-1.5">{statusSelect(s)}</td>
+        <td className="max-w-[10rem] truncate px-2 py-1.5 xl:max-w-[14rem]" title={[s.departmentName, s.zohoLayoutName].filter(Boolean).join(" · ") || undefined}>
+          <DepartmentBadge name={s.departmentName} />
+          {opts.isChild && s.zohoLayoutName && (
+            <span className="ml-1 text-[10.5px] text-slate-500">{s.zohoLayoutName}</span>
           )}
         </td>
-        <td className="px-3 py-2 text-right text-zinc-500">
+        <td className="max-w-[8rem] truncate px-2 py-1.5 text-slate-700 xl:max-w-[12rem]" title={s.shipmentType ?? undefined}>
+          {s.shipmentType ?? "—"}
+        </td>
+        <td className="max-w-[9rem] truncate px-2 py-1.5 text-slate-700 xl:max-w-[12rem] 2xl:max-w-[18rem]" title={s.accountName ?? undefined}>
+          {s.accountName ?? "—"}
+        </td>
+        <td className="max-w-[6rem] truncate px-2 py-1.5 text-slate-600 xl:max-w-[10rem]" title={s.origin ?? undefined}>
+          {s.origin ?? "—"}
+        </td>
+        <td className="max-w-[6rem] truncate px-2 py-1.5 text-slate-600 xl:max-w-[10rem]" title={s.destination ?? undefined}>
+          {s.destination ?? "—"}
+        </td>
+        <td className="px-2 py-1.5 text-slate-600">{ticketLink(s)}</td>
+        <td className="hidden px-2 py-1.5 text-right tabular-nums text-slate-700 xl:table-cell">
           {s.quoteAmountCents != null ? formatCents(s.quoteAmountCents) : "—"}
         </td>
-        <td className="px-3 py-2 text-zinc-500">{formatDate(s.shipAt) || "—"}</td>
+        <td className="px-2 py-1.5 text-slate-600">{formatDate(s.shipAt) || "—"}</td>
       </tr>
     );
   }
 
+  function renderCard(s: ShipmentRow, opts: { isChild?: boolean; childCount?: number; isOpen?: boolean }) {
+    return (
+      <div key={s.id} className={`px-4 py-3 ${opts.isChild ? "ml-5 border-l-2 border-slate-200 bg-slate-50/50" : ""}`}>
+        <div className="flex items-center gap-2">
+          {!opts.isChild && !!opts.childCount && expandButton(s, opts.childCount, !!opts.isOpen)}
+          {fileLinks(s)}
+          <span className="ml-auto">
+            <DepartmentBadge name={s.departmentName} />
+          </span>
+        </div>
+        <div className="mt-2 flex items-center gap-2">
+          {statusSelect(s)}
+          {opts.isChild && s.zohoLayoutName && (
+            <span className="rounded-full bg-slate-900/5 px-1.5 py-0.5 text-[10.5px] text-slate-600">{s.zohoLayoutName}</span>
+          )}
+          {!opts.isChild && !!opts.childCount && (
+            <span className="rounded-full bg-slate-900/5 px-1.5 py-0.5 text-[10.5px] text-slate-500">{opts.childCount} child</span>
+          )}
+        </div>
+        <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
+          <dt className="text-slate-400">Shipment Type</dt>
+          <dd className="truncate text-slate-700">{s.shipmentType ?? "—"}</dd>
+          <dt className="text-slate-400">Account</dt>
+          <dd className="truncate text-slate-700">{s.accountName ?? "—"}</dd>
+          <dt className="text-slate-400">Route</dt>
+          <dd className="truncate text-slate-700">
+            {s.origin ?? "—"} → {s.destination ?? "—"}
+          </dd>
+          <dt className="text-slate-400">Ref #</dt>
+          <dd className="font-mono text-slate-700">{s.refNumber ?? "—"}</dd>
+          <dt className="text-slate-400">Zoho ticket</dt>
+          <dd className="text-slate-700">
+            {ticketLink(s)}
+          </dd>
+          <dt className="text-slate-400">Quote</dt>
+          <dd className="tabular-nums text-slate-700">{s.quoteAmountCents != null ? formatCents(s.quoteAmountCents) : "—"}</dd>
+          <dt className="text-slate-400">Pickup</dt>
+          <dd className="text-slate-700">{formatDate(s.shipAt) || "—"}</dd>
+        </dl>
+      </div>
+    );
+  }
+
+  const emptyMessage = loadError ? "Couldn't load shipments. Please try again." : "No shipments found.";
+
   return (
-    <div className="mx-auto max-w-6xl p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <h1 className="text-xl font-semibold">Shipments</h1>
+    <div className="relative isolate left-1/2 w-[calc(100vw-2rem)] -translate-x-1/2">
+      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+        <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-teal-300/25 blur-3xl" />
+        <div className="absolute right-0 top-40 h-80 w-80 rounded-full bg-lime-200/30 blur-3xl" />
+        <div className="absolute bottom-0 left-1/3 h-72 w-72 rounded-full bg-teal-200/20 blur-3xl" />
+      </div>
+
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight text-slate-900">Shipments</h1>
+          <p className="text-[12px] text-slate-500">{total.toLocaleString()} shipment(s)</p>
+        </div>
         <Link
           href="/shipments/new"
-          className="rounded bg-brand px-3 py-1.5 text-sm text-white hover:bg-brand-dark dark:bg-zinc-100 dark:text-zinc-900"
+          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-[13px] font-semibold text-navy shadow-sm shadow-lime-500/20 transition hover:bg-accent-dark"
         >
-          + New Shipment
+          <Plus className="h-4 w-4" />
+          New Shipment
         </Link>
       </div>
 
-      <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <input
-          className="w-full max-w-sm rounded border border-zinc-300 px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-brand"
-          placeholder="Search by file number, ref number, Zoho ticket, origin, or destination..."
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            setPage(1);
-          }}
-        />
-        <select
-          className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-brand"
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">All statuses</option>
-          {toOptions(SHIPMENT_STATUS_LABELS).map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <select
-          className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-brand"
-          value={domesticType}
-          onChange={(e) => {
-            setDomesticType(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">All types</option>
-          {toOptions(DOMESTIC_TYPE_LABELS).map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="relative overflow-auto rounded border border-zinc-200 dark:border-zinc-800">
-        <LoadingOverlay show={loading} />
-        <table className="w-full text-sm">
-          <thead className="bg-zinc-50 dark:bg-zinc-800">
-            <tr>
-              <th className="px-3 py-2 text-left font-medium">File #</th>
-              <th className="px-3 py-2 text-left font-medium">Ref #</th>
-              <th className="px-3 py-2 text-left font-medium">Status</th>
-              <th className="px-3 py-2 text-left font-medium">Type</th>
-              <th className="px-3 py-2 text-left font-medium">Account</th>
-              <th className="px-3 py-2 text-left font-medium">Origin</th>
-              <th className="px-3 py-2 text-left font-medium">Destination</th>
-              <th className="px-3 py-2 text-left font-medium">Zoho Ticket #</th>
-              <th className="px-3 py-2 text-right font-medium">Quote Amount</th>
-              <th className="px-3 py-2 text-left font-medium">Pickup Date</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((s) => {
-              const kids = s.children ?? [];
-              const isOpen = expanded.has(s.id);
-              return (
-                <Fragment key={s.id}>
-                  {renderRow(s, { childCount: kids.length, isOpen })}
-                  {isOpen && kids.map((c, i) => renderRow(c, { isChild: true, isLastChild: i === kids.length - 1 }))}
-                </Fragment>
-              );
-            })}
-            {!loading && rows.length === 0 && (
-              <tr>
-                <td colSpan={10} className="px-3 py-6 text-center text-zinc-500">
-                  {loadError ? "Couldn't load shipments. Please try again." : "No shipments found."}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2 text-xs text-zinc-500">
-          <span>{total} shipment(s)</span>
-          <span className="text-zinc-300 dark:text-zinc-700">|</span>
-          <label className="flex items-center gap-1.5">
-            Rows per page
+      <div className={`${glass} mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-center`}>
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            className={`${field} w-full pl-9`}
+            placeholder="Search file #, ref #, Zoho ticket, origin, destination…"
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 md:flex">
+          <div className="relative">
+            <Filter className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <select
-              className="rounded border border-zinc-300 bg-transparent px-1.5 py-1 text-xs dark:border-zinc-700 dark:bg-brand"
-              value={pageSize}
+              className={`${field} w-full pl-8 md:w-48`}
+              value={status}
               onChange={(e) => {
-                setPageSize(Number(e.target.value));
+                setStatus(e.target.value);
                 setPage(1);
               }}
             >
-              {PAGE_SIZE_OPTIONS.map((n) => (
-                <option key={n} value={n}>
-                  {n}
+              <option value="">All statuses</option>
+              {toOptions(SHIPMENT_STATUS_LABELS).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
                 </option>
               ))}
             </select>
-          </label>
+          </div>
+          <div className="relative">
+            <Building2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <select
+              className={`${field} w-full pl-8 md:w-48`}
+              value={department}
+              onChange={(e) => {
+                setDepartment(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">All departments</option>
+              {DEPARTMENT_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="relative">
+            <Boxes className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <select
+              className={`${field} w-full pl-8 md:w-48`}
+              value={shipmentType}
+              onChange={(e) => {
+                setShipmentType(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">All shipment types</option>
+              {SHIPMENT_TYPE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div className={`${glass} relative overflow-hidden`}>
+        <LoadingOverlay show={loading} />
+
+        <div className="hidden overflow-x-auto lg:block">
+          <table className="w-full whitespace-nowrap text-[12px]">
+            <thead className="sticky top-0 z-[1] bg-white/60 backdrop-blur-xl">
+              <tr className="text-[10.5px] uppercase tracking-wide text-slate-500">
+                <th className="px-2 py-2.5 text-left font-medium">File #</th>
+                <th className="hidden px-2 py-2.5 text-left font-medium xl:table-cell">Ref #</th>
+                <th className="px-2 py-2.5 text-left font-medium">Status</th>
+                <th className="px-2 py-2.5 text-left font-medium">Department</th>
+                <th className="px-2 py-2.5 text-left font-medium">Shipment Type</th>
+                <th className="px-2 py-2.5 text-left font-medium">Account</th>
+                <th className="px-2 py-2.5 text-left font-medium">Origin</th>
+                <th className="px-2 py-2.5 text-left font-medium">Destination</th>
+                <th className="px-2 py-2.5 text-left font-medium">Zoho Ticket</th>
+                <th className="hidden px-2 py-2.5 text-right font-medium xl:table-cell">Quote</th>
+                <th className="px-2 py-2.5 text-left font-medium">Pickup Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => {
+                const kids = s.children ?? [];
+                const isOpen = expanded.has(s.id);
+                return (
+                  <Fragment key={s.id}>
+                    {renderRow(s, { childCount: kids.length, isOpen })}
+                    {isOpen && kids.map((c, i) => renderRow(c, { isChild: true, isLastChild: i === kids.length - 1 }))}
+                  </Fragment>
+                );
+              })}
+              {!loading && rows.length === 0 && (
+                <tr>
+                  <td colSpan={11} className="px-4 py-10 text-center text-slate-500">
+                    {emptyMessage}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="divide-y divide-slate-200/60 lg:hidden">
+          {rows.map((s) => {
+            const kids = s.children ?? [];
+            const isOpen = expanded.has(s.id);
+            return (
+              <Fragment key={s.id}>
+                {renderCard(s, { childCount: kids.length, isOpen })}
+                {isOpen && kids.map((c) => renderCard(c, { isChild: true }))}
+              </Fragment>
+            );
+          })}
+          {!loading && rows.length === 0 && <p className="px-4 py-10 text-center text-[13px] text-slate-500">{emptyMessage}</p>}
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-col gap-3 text-[12px] sm:flex-row sm:items-center sm:justify-between">
+        <label className="flex items-center gap-2 text-slate-500">
+          Rows per page
+          <select
+            className="h-8 rounded-lg border border-slate-200/80 bg-white/70 px-2 text-[12px] outline-none backdrop-blur"
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setPage(1);
+            }}
+          >
+            {PAGE_SIZE_OPTIONS.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="flex items-center gap-2">
           <button
             type="button"
             disabled={page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="rounded border border-zinc-300 px-2.5 py-1 disabled:opacity-40 dark:border-zinc-700"
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200/80 bg-white/70 px-2.5 text-slate-700 backdrop-blur transition hover:bg-white disabled:opacity-40"
           >
+            <ChevronLeft className="h-3.5 w-3.5" />
             Previous
           </button>
-          <span className="text-zinc-500">
+          <span className="text-slate-500">
             Page {page} of {totalPages}
           </span>
           <button
             type="button"
             disabled={page >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="rounded border border-zinc-300 px-2.5 py-1 disabled:opacity-40 dark:border-zinc-700"
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200/80 bg-white/70 px-2.5 text-slate-700 backdrop-blur transition hover:bg-white disabled:opacity-40"
           >
             Next
+            <ChevronRight className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
