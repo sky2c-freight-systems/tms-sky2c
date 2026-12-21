@@ -81,6 +81,9 @@ model Client {
   accountingEmailAddress String? // billing-specific contact email; synced to the QBO Customer's invoice email instead of emailAddress when set (see ensureCustomerInQBO)
   contact         String?
   contactLastName String?
+  exporterIdNumber String?
+  exporterIdType   String?
+  scacCode         String?
   printableAddress String? // computed/cached full-address string used on documents
   isActive        Boolean @default(true)
   clientType      String? // free-form category key, resolved against LookupValue(category: "CLIENT_TYPE")
@@ -105,6 +108,8 @@ model Client {
   qboCustomerId  String?
   qboSyncToken   String?
   qboDisplayName String?
+  legacyIds     String[]
+  importBatchId String?  @db.ObjectId
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -120,6 +125,7 @@ model Client {
   @@index([isCustomer])
   @@index([isVendor])
   @@index([isActive])
+  @@index([importBatchId])
 }
 
 // Generic lookup collection: ClientType, ContainerType, PieceType, ChargeCode, Currency, etc.
@@ -170,6 +176,36 @@ enum ShipmentStatus {
   QUOTE_SENT
   CANCELLED
   CLOSED
+  // Zoho Desk statuses of the US Air Export, US Dispatch Team and US Air Booking layouts
+  // (src/lib/zohoLayoutStatuses.ts); labels in src/lib/zohoStatusMap.ts.
+  GENERATE_SHIPPER_REQUEST
+  COORDINATING_WITH_SHIPPER
+  GENERATE_PICKUP_REQUEST
+  GENERATE_BOOKING_REQUEST
+  PICKUP_ARRANGED
+  TRANSIT_TO_WAREHOUSE
+  CARGO_ON_HAND
+  GENERATE_DROP_REQUEST
+  TRANSIT_TO_PORT
+  IN_TRANSIT_TO_PORT
+  AWB_DRAFT
+  CARGO_DROP_COMPLETED
+  PRE_ALERT_DRAFT
+  PRE_ALERT_SENT
+  DUPLICATE
+  IN_PROGRESS
+  PICKUP_SCHEDULE_DETAIL_SENT
+  ON_HAND_DETAILS_SENT
+  POD_DETAILS_SENT
+  CANCELLED_RESET
+  OTHER_COMMUNICATION
+  DROP_DETAILS_SENT
+  COMMUNICATION_INITIATED
+  REQUEST_SENT_TO_AIRLINE
+  BOOKING_COMPLETED
+  BOOKING_DETAILS_SENT
+  REBOOKING_REQUEST
+  AIRLINE_ESCALATION
 }
 
 enum DomesticType {
@@ -243,7 +279,10 @@ model DomesticWarehouseShipment {
   zohoTicketId       String?
   parentZohoTicketId String?
   zohoDepartmentId   String?
-  zohoLayoutName     String? // e.g. "Dispatch to Warehouse" — labels child rows in the list
+  zohoLayoutName     String? // e.g. "Via Warehouse" — picks the form layout; labels child rows in the list
+  // Zoho layout fields with no column of their own, keyed by Zoho API name (cf_*) — see
+  // src/lib/shipmentLayoutFields.ts. Fields that do have a column are stored there instead.
+  zohoFields         Json?
 
   accountId     String? @db.ObjectId // Client (role=isCustomer)
   shipperId     String? @db.ObjectId // Client (role=isShipper)
@@ -318,11 +357,16 @@ model DomesticWarehouseShipment {
   createdAt      DateTime       @default(now())
   updatedBy      String?        @db.ObjectId
   updatedAt      DateTime       @updatedAt
+  legacyShipmentId String?
+  legacyFileType   String?
+  legacy           Json?
+  importBatchId    String?        @db.ObjectId
 
   cargoContainers CargoContainer[]
   arInvoices      ArInvoice[]
   deliveryOrders  DeliveryOrder[]
   trackingEvents  ShipmentTrackingEvent[]
+  generatedDocuments GeneratedDocument[]
 
   @@index([status])
   @@index([divisionId, busLine])
@@ -333,6 +377,8 @@ model DomesticWarehouseShipment {
   @@index([shipperId])
   @@index([consigneeId])
   @@index([carrierId])
+  @@index([legacyShipmentId])
+  @@index([importBatchId])
 }
 
 /// Source of a tracking event, so the timeline can distinguish an automatic status sync
@@ -384,10 +430,12 @@ model CargoContainer {
   grossWeightLbs  Float?
   grossWeightKgs  Float?
   vgmWeight       Float?
+  importBatchId   String? @db.ObjectId
 
   items CargoItem[]
 
   @@index([shipmentId])
+  @@index([importBatchId])
 }
 
 model CargoItem {
@@ -605,6 +653,44 @@ model QboConnection {
 }
 
 // ---------------------------------------------------------------------------
+// Generated documents & app settings — see src/lib/pickupBol.ts
+// ---------------------------------------------------------------------------
+
+enum GeneratedDocumentSource {
+  MANUAL // an operator pressed "Generate BOL"
+  AUTO // created by the auto-generate setting on a Zoho ticket create/update
+}
+
+/// A PDF this app generated and keeps itself (not a Zoho ticket attachment). Rows are
+/// never updated: regenerating creates a new row, so earlier versions stay downloadable.
+model GeneratedDocument {
+  id         String                    @id @default(auto()) @map("_id") @db.ObjectId
+  shipmentId String                    @db.ObjectId
+  shipment   DomesticWarehouseShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  fileNumber String
+  docType    String // "pickup-bol"
+  fileName   String
+  pdf        Bytes
+  /// Hash of the data the document was rendered from — auto-generation skips a new
+  /// version when nothing on the document changed.
+  dataHash   String
+  source     GeneratedDocumentSource
+  createdBy  String?                   @db.ObjectId
+  createdAt  DateTime                  @default(now())
+
+  @@index([shipmentId, docType, createdAt])
+}
+
+/// App-wide key/value settings toggled from the UI (e.g. "autoPickupBol").
+model AppSetting {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  key       String   @unique
+  value     Json
+  updatedBy String?  @db.ObjectId
+  updatedAt DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
 // Zoho Desk integration audit trail
 // ---------------------------------------------------------------------------
 
@@ -635,6 +721,21 @@ model ZohoSync {
 
   @@index([fileNumber])
   @@index([syncStatus])
+}
+
+/// One AfterShip tracking (keyed by its normalized tracking number = the shipment's Pro
+/// Number) and what was last written to its Zoho ticket, so repeat webhooks only touch
+/// Zoho when something changed — see src/lib/aftershipZohoSync.ts.
+model AftershipTracking {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  trackingNumber String    @unique
+  shipmentId     String?   @db.ObjectId
+  zohoTicketId   String?
+  lastTag        String? // AfterShip status last posted as a private comment
+  lastPickupAt   DateTime?
+  lastEtaAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 }
 
 // ---------------------------------------------------------------------------
@@ -681,4 +782,228 @@ model OtpChallenge {
   createdAt  DateTime  @default(now())
 
   @@index([contact, purpose])
+}
+
+// AES audit log. Append-only, only src/lib/aes/audit.ts uses it.
+// Soft refs so deleting a shipment never deletes the audit (keep 5+ years).
+
+enum AesSubmissionKind {
+  FILING
+  INQUIRY
+}
+
+/// Set once, by the first CBP return.
+enum AesSubmissionOutcome {
+  PENDING
+  SUCCESS
+  FAILURE
+  STATUS
+}
+
+enum AesAuditEventType {
+  FILING_HANDOFF // filing sent
+  INQUIRY_HANDOFF // status check sent
+  HANDOFF_BLOCKED // send refused
+  HANDOFF_STALE // shipment changed since page load
+  CBP_RETURN // first CBP return
+  CBP_RETURN_REPEAT // later CBP returns
+  DETAILS_SAVED // AES details saved
+  // Not used yet:
+  ITN_CONFIRMED
+  ITN_ENTERED_MANUALLY
+  MARKED_EXEMPT
+}
+
+/// One row per send to CBP, saved before the browser posts. Never deleted.
+model AesSubmission {
+  id          String               @id @default(auto()) @map("_id") @db.ObjectId
+  /// Random id in the return URL, used to match CBP's reply.
+  nonce       String               @unique
+  shipmentId  String               @db.ObjectId // soft ref
+  fileNumber  String
+  srn         String
+  kind        AesSubmissionKind
+  action      String? // "A" | "R" (filing only)
+  environment String // "cert" | "production"
+  targetUrl   String // CBP URL used
+  /// Exact fields sent to CBP.
+  payload     Json
+  /// Hash of the fields (minus return URLs and FAC).
+  payloadHash String
+  lineCount   Int
+  /// Notes shown to the user at the time.
+  advisories  Json?
+  userId      String               @db.ObjectId
+  userEmail   String
+  userName    String
+  outcome     AesSubmissionOutcome @default(PENDING)
+  itnReported String?
+  staReported String?
+  returnedAt  DateTime?
+  returnCount Int                  @default(0)
+  createdAt   DateTime             @default(now())
+
+  @@index([shipmentId, createdAt])
+  @@index([fileNumber, createdAt])
+  @@index([createdAt])
+}
+
+/// AES event log. Never updated or deleted.
+model AesAuditEvent {
+  id           String            @id @default(auto()) @map("_id") @db.ObjectId
+  type         AesAuditEventType
+  submissionId String?           @db.ObjectId // soft ref
+  shipmentId   String?           @db.ObjectId // soft ref
+  fileNumber   String
+  environment  String
+  actorType    String // "USER" | "CBP" | "SYSTEM"
+  userId       String?           @db.ObjectId
+  userEmail    String?
+  userName     String?
+  /// One-line summary.
+  summary      String
+  /// Extra detail for the event type.
+  detail       Json?
+  ip           String?
+  userAgent    String?
+  createdAt    DateTime          @default(now())
+
+  @@index([fileNumber, createdAt])
+  @@index([submissionId])
+  @@index([type, createdAt])
+  @@index([createdAt])
+}
+
+/// AES details entered on the AES page, one per shipment.
+/// Only src/lib/aes/aesDetailsStore.ts uses it.
+model ShipmentAes {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  shipmentId    String   @unique @db.ObjectId // soft ref
+  fileNumber    String
+  details       Json
+  updatedBy     String?  @db.ObjectId
+  updatedByName String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([fileNumber])
+}
+
+model LegacyImportBatch {
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  source       String
+  fileName     String
+  fileSha256   String
+  rowCount     Int
+  status       String
+  counts       Json?
+  startedBy    String?
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
+  rolledBackAt DateTime?
+
+  @@index([fileSha256])
+}
+
+model LegacyImportRow {
+  id               String   @id @default(auto()) @map("_id") @db.ObjectId
+  batchId          String   @db.ObjectId
+  sheet            String?
+  sheetRow         Int
+  legacyShipmentId String
+  ref              String
+  fileType         String
+  action           String
+  shipmentId       String?  @db.ObjectId
+  parentId         String?  @db.ObjectId
+  filledFields     String[]
+  notes            String[]
+  raw              Json
+  before           Json?
+  createdAt        DateTime @default(now())
+
+  @@index([batchId])
+  @@index([legacyShipmentId])
+}
+
+enum AesFilingStatus {
+  DRAFT
+  NOT_REQUIRED
+  SENT
+  ACCEPTED
+  REJECTED
+  OTHER
+}
+
+enum AesFilingEvent {
+  SAVED
+  SENT
+  NOT_REQUIRED
+  RESET
+}
+
+model AesFiling {
+  id               String          @id @default(auto()) @map("_id") @db.ObjectId
+  shipmentId       String          @unique @db.ObjectId
+  fileNumber       String
+  srn              String
+  environment      String
+  status           AesFilingStatus @default(DRAFT)
+  values           Json
+  tmsValues        Json
+  edits            Json
+  editedCount      Int             @default(0)
+  tmsHash          String
+  fieldsHash       String
+  lineCount        Int
+  totalValueUsd    Int
+  filingRequired   Boolean
+  exemption        String?
+  requirement      Json
+  lastAction       String?
+  lastSubmissionId String?         @db.ObjectId
+  lastSentAt       DateTime?
+  sendCount        Int             @default(0)
+  itn              String?
+  sta              String?
+  returnedAt       DateTime?
+  updatedBy        String?         @db.ObjectId
+  updatedByName    String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([fileNumber])
+  @@index([status, updatedAt])
+  @@index([itn])
+}
+
+model AesFilingVersion {
+  id             String         @id @default(auto()) @map("_id") @db.ObjectId
+  filingId       String         @db.ObjectId
+  shipmentId     String         @db.ObjectId
+  fileNumber     String
+  event          AesFilingEvent
+  action         String?
+  environment    String
+  values         Json
+  tmsValues      Json
+  edits          Json
+  editedCount    Int
+  filingRequired Boolean
+  exemption      String?
+  totalValueUsd  Int
+  submissionId   String?        @db.ObjectId
+  payloadHash    String?
+  testValues     Json?
+  itn            String?
+  sta            String?
+  outcome        String?
+  returnedAt     DateTime?
+  userId         String?        @db.ObjectId
+  userName       String
+  createdAt      DateTime       @default(now())
+
+  @@index([filingId, createdAt])
+  @@index([fileNumber, createdAt])
+  @@index([submissionId])
 }

@@ -3,13 +3,15 @@ import { z } from "zod";
 import { DomesticType, ShipmentStatus, IncoTerms, TypeOfService, PaymentMethod, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
-import { generateFileNumber } from "@/lib/numbering";
+import { generateShipmentFileNumber } from "@/lib/numbering";
 import { ZOHO_DIVISION_ID, ZOHO_BUS_LINE } from "@/lib/zohoShipmentSync";
 import { dollarsToCents } from "@/lib/money";
 import { autoCreateInvoiceForShipment, computeShipmentTotalChargesCents } from "@/lib/billing";
 import { buildZohoTicketUrl } from "@/lib/zohoTicketUrl";
 import { sendOrderConfirmationEmail } from "@/lib/orderConfirmationEmail";
 import { extraFieldsToPrismaData, extraFieldsZodShape } from "@/lib/shipmentZohoSections";
+import { asZohoFields, sanitizeZohoFields } from "@/lib/shipmentLayoutFields";
+import { escapeRegex } from "@/lib/mongoText";
 
 const DOMESTIC_TYPE_VALUES = Object.values(DomesticType) as [DomesticType, ...DomesticType[]];
 const SHIPMENT_STATUS_VALUES = Object.values(ShipmentStatus) as [ShipmentStatus, ...ShipmentStatus[]];
@@ -57,18 +59,27 @@ export async function GET(request: Request) {
       where: {
         fileNumber: { not: null },
         OR: [
-          { zohoTicketNumber: { contains: q, mode: "insensitive" } },
-          { zohoTicketId: { contains: q, mode: "insensitive" } },
+          { zohoTicketNumber: { contains: escapeRegex(q), mode: "insensitive" } },
+          { zohoTicketId: { contains: escapeRegex(q), mode: "insensitive" } },
         ],
       },
       select: { fileNumber: true },
     });
-    const matchingFileNumbers = matchingSyncRows.map((r) => r.fileNumber as string);
+    // Ref Number (Zoho cf_ref_number) lives inside the zohoFields JSON, which Prisma can't
+    // filter by path on MongoDB, so it's matched with a raw query and folded in the same way.
+    const matchingRefRows = (await prisma.domesticWarehouseShipment.findRaw({
+      filter: { "zohoFields.cf_ref_number": { $regex: escapeRegex(q), $options: "i" } },
+      options: { projection: { fileNumber: 1 } },
+    })) as unknown as { fileNumber?: string }[];
+    const matchingFileNumbers = [
+      ...matchingSyncRows.map((r) => r.fileNumber as string),
+      ...matchingRefRows.map((r) => r.fileNumber).filter((f): f is string => !!f),
+    ];
 
     where.OR = [
-      { fileNumber: { contains: q, mode: "insensitive" } },
-      { origin: { contains: q, mode: "insensitive" } },
-      { destination: { contains: q, mode: "insensitive" } },
+      { fileNumber: { contains: escapeRegex(q), mode: "insensitive" } },
+      { origin: { contains: escapeRegex(q), mode: "insensitive" } },
+      { destination: { contains: escapeRegex(q), mode: "insensitive" } },
       ...(matchingFileNumbers.length ? [{ fileNumber: { in: matchingFileNumbers } }] : []),
     ];
   }
@@ -150,6 +161,8 @@ export async function GET(request: Request) {
     zohoTicketUrl: buildZohoTicketUrl(zohoTicketIdByFileNumber.get(s.fileNumber)),
     invoiceCount: invoiceCountByFileNumber.get(s.fileNumber) ?? 0,
     quoteAmountCents: computeShipmentTotalChargesCents(s.dryRun, s.totalChargesCents),
+    // Zoho "Ref Number" (cf_ref_number), kept in zohoFields — see src/lib/shipmentLayoutFields.ts.
+    refNumber: (asZohoFields(s.zohoFields).cf_ref_number as string | null | undefined) ?? null,
   });
   const data = parents.map((p) => ({
     ...toRow(p),
@@ -197,6 +210,8 @@ const createShipmentSchema = z.object({
   totalCharges: dollarAmount,
   serviceLevel: z.string().nullish(),
   ...extraFieldsZodShape,
+  zohoLayoutName: z.string().nullish(),
+  zohoFields: z.record(z.string(), z.unknown()).nullish(),
 });
 
 function toDateOrNull(value: string | null | undefined): Date | null {
@@ -254,7 +269,8 @@ export async function POST(request: Request) {
 
   const divisionId = data.divisionId ?? ZOHO_DIVISION_ID;
   const busLine = data.busLine ?? ZOHO_BUS_LINE;
-  const fileNumber = await generateFileNumber(divisionId, busLine);
+  // Same series as Zoho-created shipments (101060000, ...), whatever the division/bus line.
+  const fileNumber = await generateShipmentFileNumber();
 
   const shipment = await prisma.domesticWarehouseShipment.create({
     data: {
@@ -295,6 +311,8 @@ export async function POST(request: Request) {
       codFeeCents: codFeeCents ?? undefined,
       totalChargesCents: totalChargesCents ?? undefined,
       serviceLevel: data.serviceLevel ?? undefined,
+      zohoLayoutName: data.zohoLayoutName ?? undefined,
+      zohoFields: data.zohoFields ? sanitizeZohoFields(data.zohoFields) : undefined,
       ...(extraData as Partial<Prisma.DomesticWarehouseShipmentCreateInput>),
       createdBy: session.userId,
     },

@@ -1,6 +1,8 @@
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { findOrCreateClient } from "@/lib/clientService";
-import { generateFileNumber } from "@/lib/numbering";
+import { autoGeneratePickupBol } from "@/lib/pickupBol";
+import { generateChildFileNumber, generateShipmentFileNumber } from "@/lib/numbering";
 import {
   buildTruncatedDraft,
   resolveCustomFields,
@@ -10,6 +12,7 @@ import {
   MAX_TEXT_LEN,
 } from "@/lib/zohoMapping";
 import { zohoCfToSectionData } from "@/lib/shipmentZohoSections";
+import { zohoCfToLayoutFields } from "@/lib/shipmentLayoutFields";
 import { getTicketWithRelationship, listChildTicketIds, pushFileNumberToZohoTicket } from "@/lib/zohoDeskApi";
 import { autoCreateInvoiceForShipment } from "@/lib/billing";
 import { mapZohoStatusToShipmentStatus } from "@/lib/zohoStatusMap";
@@ -20,11 +23,11 @@ import { notifyZohoTicketOfFileGenerated } from "@/lib/zohoOrderNotification";
 /**
  * Division/line-of-business constants used both when auto-creating shipments from
  * Zoho tickets AND as the default for shipments created via the UI (see
- * src/app/api/shipments/route.ts). fileNumber is generated as
- * `${divisionId}${busLine}${10000+n}` (see src/lib/numbering.ts) — divisionId=99,
- * busLine=65 means every new Domestic Warehouse file number starts `9965...`.
- * Existing shipments already numbered `2065...` are untouched — this only changes
- * the prefix used for numbers generated from here on.
+ * src/app/api/shipments/route.ts). They're stored on the shipment (and copied onto its
+ * invoices) but no longer drive the file number: since 2026-10 new shipments are numbered
+ * 101060000, 101060001, ... and child shipments parent-1, parent-2, ... (see
+ * generateShipmentFileNumber / generateChildFileNumber in src/lib/numbering.ts). Older
+ * `9965...` / `2065...` numbers are untouched.
  */
 export const ZOHO_DIVISION_ID = 99;
 export const ZOHO_BUS_LINE = 65;
@@ -252,11 +255,10 @@ export async function claimRecreationForTicket(
  * webhook (when it discovers no shipment exists yet for a ticket it's seeing an update
  * for — treated like a first-time create per the integration spec).
  *
- * Per the shipper/consignee fallback rule (and the clientService.ts "don't double-print
- * the address" bug fix), Shipper/Consignee are resolved by name only — never with an
- * `address` param — since this ticket layout has no separate address field for either
- * role; when their name resolves to the Origin/Destination text via fallback, that text
- * must not ALSO be stored as street address.
+ * Shipper and Consignee clients are named after the ticket's Pickup Location and
+ * Destination Address (see mapCustomFieldsToDraft) and resolved by name only — never with
+ * an `address` param, since that text already is the address (the clientService.ts "don't
+ * double-print the address" fix). Neither falls back to the port codes.
  *
  * After the shipment is created, the generated fileNumber is pushed back onto the
  * originating ticket's "Reference Number" field in Zoho Desk — best-effort: a failure
@@ -269,8 +271,21 @@ export async function createShipmentForTicket(
 ): Promise<CreateShipmentResult> {
   const draft = buildTruncatedDraft(payload);
 
+  // A child ticket (Dispatch, Booking, ... raised from an Air Ops ticket) becomes a child
+  // shipment. If the parent's shipment doesn't exist yet, parentZohoTicketId is still
+  // stored and adoptWaitingChildren links it once the parent is created.
+  const hierarchy = resolveTicketHierarchy(payload);
+  if (!isParentChildEnabled()) hierarchy.parentTicketId = "";
+  else if (!hierarchy.parentTicketId) hierarchy.parentTicketId = await fetchParentTicketId(zohoTicketId);
+  const isChild = !!hierarchy.parentTicketId;
+  const parent = isChild ? await findShipmentByZohoTicketId(hierarchy.parentTicketId) : null;
+
+  // A child ticket's contact is the internal department mailbox (e.g. "Air Dispatch"),
+  // not the customer, so a child takes the parent's account instead.
   const [account, shipper, consignee, carrier] = await Promise.all([
-    draft.accountName
+    isChild
+      ? Promise.resolve(parent?.accountId ? { id: parent.accountId } : null)
+      : draft.accountName
       ? findOrCreateClient({
           name: draft.accountName,
           role: "ACCOUNT",
@@ -287,16 +302,10 @@ export async function createShipmentForTicket(
   const ticketSubject = meta.subject || undefined;
   const status = mapZohoStatusToShipmentStatus(meta.status) ?? "OPEN";
 
-  // A child ticket (Dispatch, Booking, ... raised from an Air Ops ticket) becomes a child
-  // shipment. If the parent's shipment doesn't exist yet, parentZohoTicketId is still
-  // stored and adoptWaitingChildren links it once the parent is created.
-  const hierarchy = resolveTicketHierarchy(payload);
-  if (!isParentChildEnabled()) hierarchy.parentTicketId = "";
-  else if (!hierarchy.parentTicketId) hierarchy.parentTicketId = await fetchParentTicketId(zohoTicketId);
-  const isChild = !!hierarchy.parentTicketId;
-  const parent = isChild ? await findShipmentByZohoTicketId(hierarchy.parentTicketId) : null;
-
-  const fileNumber = await generateFileNumber(ZOHO_DIVISION_ID, ZOHO_BUS_LINE);
+  // A child is numbered after its parent (101060000-1, -2, ...). A child whose parent's
+  // shipment doesn't exist yet gets a regular number; it's still linked once the parent
+  // arrives (adoptWaitingChildren), but keeps that number.
+  const fileNumber = parent ? await generateChildFileNumber(parent.fileNumber) : await generateShipmentFileNumber();
 
   const shipment = await prisma.domesticWarehouseShipment.create({
     data: {
@@ -323,6 +332,7 @@ export async function createShipmentForTicket(
       totalChargesCents: draft.totalChargesCents ?? undefined,
       shipAt: draft.shipAt ?? undefined,
       ...zohoCfToSectionData(resolveCustomFields(payload)),
+      zohoFields: zohoCfToLayoutFields(resolveCustomFields(payload)),
     },
   });
 
@@ -338,6 +348,10 @@ export async function createShipmentForTicket(
   });
 
   await adoptWaitingChildren(shipment.id, zohoTicketId);
+
+  // Pickup BOL for Dispatch shipments when the auto-generate setting is on. Runs after the
+  // webhook has responded — rendering a PDF must not hold up Zoho's request.
+  after(() => autoGeneratePickupBol(shipment.id));
 
   // Billing and customer-facing notices belong to the parent shipment only — a child is
   // an internal department ticket, and invoicing it too would bill the customer twice.

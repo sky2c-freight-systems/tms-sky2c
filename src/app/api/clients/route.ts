@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { createClient, ROLE_FLAG_FIELD, type ClientRole } from "@/lib/clientService";
 import { dollarsToCents } from "@/lib/money";
+import { escapeRegex } from "@/lib/mongoText";
 
 const ROLE_VALUES: [ClientRole, ...ClientRole[]] = [
   "SHIPPER",
@@ -45,9 +46,9 @@ export async function GET(request: Request) {
   if (role) (where as Record<string, unknown>)[ROLE_FLAG_FIELD[role]] = true;
   if (q) {
     where.OR = [
-      { name: { contains: q, mode: "insensitive" } },
-      { clientId: { contains: q, mode: "insensitive" } },
-      { emailAddress: { contains: q, mode: "insensitive" } },
+      { name: { contains: escapeRegex(q), mode: "insensitive" } },
+      { clientId: { contains: escapeRegex(q), mode: "insensitive" } },
+      { emailAddress: { contains: escapeRegex(q), mode: "insensitive" } },
     ];
   }
 
@@ -80,6 +81,9 @@ const createClientSchema = z.object({
   accountingEmailAddress: z.string().nullish(),
   contact: z.string().nullish(),
   contactLastName: z.string().nullish(),
+  exporterIdNumber: z.string().trim().max(20).nullish(),
+  exporterIdType: z.enum(["E", "D", "T"]).or(z.literal("")).nullish(),
+  scacCode: z.string().trim().toUpperCase().regex(/^[A-Z]{2,4}$/, "SCAC is 2-4 letters").or(z.literal("")).nullish(),
   clientType: z.string().nullish(),
   roles: z.array(z.enum(ROLE_VALUES)).optional(),
   isVendor: z.boolean().optional(),
@@ -132,6 +136,9 @@ export async function POST(request: Request) {
     accountingEmailAddress: data.accountingEmailAddress ?? undefined,
     contact: data.contact ?? undefined,
     contactLastName: data.contactLastName ?? undefined,
+    exporterIdNumber: data.exporterIdNumber || undefined,
+    exporterIdType: data.exporterIdType || undefined,
+    scacCode: data.scacCode || undefined,
     clientType: data.clientType ?? undefined,
     roles: data.roles,
     creditTermsDays: data.creditTermsDays ?? undefined,
