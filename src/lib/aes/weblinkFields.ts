@@ -117,6 +117,7 @@ export interface MappingRow {
   status: MappingStatus;
   required: boolean;
   note?: string;
+  edited?: { tmsValue: string };
 }
 
 export interface AesMappingResult {
@@ -132,7 +133,6 @@ const MAX_DESCRIPTION = 45;
 const MAX_SRN = 17;
 const MAX_LINES = 99;
 const LBS_TO_KG = 0.45359237;
-const LOW_VALUE_THRESHOLD_USD = 2500;
 
 function line1(p: AesParty): string {
   return toAesText(p.street) || toAesText(p.addressLine1);
@@ -501,7 +501,6 @@ export function buildWeblinkFields(input: AesMappingInput): AesMappingResult {
     toAesText(i.description) || i.declaredValueCents || i.grossWeightKgs || i.grossWeightLbs || i.isVehicle
   );
   let lineCount = 0;
-  let totalValueDollars = 0;
   const lineSource: Array<{ item: AesCargoItem | null; source: string }> =
     items.length > 0
       ? items.slice(0, MAX_LINES).map((item, i) => ({ item, source: `Cargo item ${i + 1}` }))
@@ -533,7 +532,6 @@ export function buildWeblinkFields(input: AesMappingInput): AesMappingResult {
     });
 
     const valueDollars = item?.declaredValueCents ? Math.round(item.declaredValueCents / 100) : 0;
-    totalValueDollars += valueDollars;
     put(group, `IT${x}_2`, "Value of goods (USD, whole dollars)", valueDollars > 0 ? String(valueDollars) : "", item ? `${source} declared value` : "Declared value (Cargo page)", {
       required: true,
       note: valueDollars > 0 ? undefined : "Fill in AESDirect (or add the declared value on the Cargo page)",
@@ -591,9 +589,6 @@ export function buildWeblinkFields(input: AesMappingInput): AesMappingResult {
 
   if (lineCount === 0) {
     rows.push({ group: "Commodity lines", code: "isLine1", label: "Commodity lines", value: "", source: "Cargo", status: "missing", required: true, note: "No cargo items or cargo description — add lines in AESDirect" });
-  }
-  if (lineCount > 0 && totalValueDollars > 0 && totalValueDollars <= LOW_VALUE_THRESHOLD_USD) {
-    advisories.push(`Total value is $${totalValueDollars.toLocaleString("en-US")}. Shipments of $2,500 or less per product with no license usually don't need an AES filing. Check before filing.`);
   }
 
   input.containers

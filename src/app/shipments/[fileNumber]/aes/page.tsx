@@ -3,6 +3,8 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { buildAesHandoff, resolveAppBaseUrl } from "@/lib/aes/aesHandoff";
+import { buildEffectiveHandoff } from "@/lib/aes/aesFiling";
+import { buildFilingCard } from "@/lib/aes/filingCard";
 import { findSubmissionByNonce, getShipmentAudit, type EventView, type SubmissionView } from "@/lib/aes/audit";
 import { summarizeAesStatus } from "@/lib/aes/aesStatus";
 import AesHandoffClient from "./AesHandoffClient";
@@ -20,11 +22,10 @@ export default async function ShipmentAesPage({ params, searchParams }: PageProp
   const query = await searchParams;
   const session = await getSession();
 
-  const handoff = await buildAesHandoff(fileNumber, {
-    userEmail: session.email,
-    baseUrl: resolveAppBaseUrl(await headers()),
-  });
+  const baseUrl = resolveAppBaseUrl(await headers());
+  const handoff = await buildEffectiveHandoff(() => buildAesHandoff(fileNumber, { userEmail: session.email, baseUrl }));
   if (!handoff) notFound();
+  const filingCard = buildFilingCard(handoff);
 
   const rawOutcome = typeof query.aes_return === "string" ? query.aes_return : null;
   const outcome = rawOutcome === "success" || rawOutcome === "failure" || rawOutcome === "status" ? rawOutcome : null;
@@ -81,6 +82,10 @@ export default async function ShipmentAesPage({ params, searchParams }: PageProp
         statusSummary={audit ? summarizeAesStatus(audit.submissions) : null}
         filerId={handoff.config.filerId}
         testFill={query.testFill === "1" && handoff.config.environment === "cert"}
+        filingCard={filingCard}
+        editedCount={handoff.editedCount}
+        requirement={handoff.requirement}
+        filing={handoff.filing}
       />
 
       <div className="mt-8">
