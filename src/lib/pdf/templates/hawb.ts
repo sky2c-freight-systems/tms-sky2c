@@ -1,23 +1,8 @@
-import type { HawbData } from "@/lib/pdf/hawbData";
+import { awbTotals, formatMasterAwb, lineDimensions, type AwbKind, type HawbData } from "@/lib/pdf/hawbData";
 import { escapeHtml } from "@/lib/pdf/templates/shared";
 
-/**
- * House Air Waybill — laid out after Sky2C's HAWB: three originals (Airline, Consignee,
- * Shipper), each followed by the IATA conditions-of-contract page. Data comes from
- * src/lib/pdf/hawbData.ts.
- *
- * Shipper / Consignee Code are the TMS Client IDs of the shipment's Shipper / Consignee.
- * Boxes with no Shipment/Zoho field behind them are printed empty for hand-fill:
- * Account No., the destination agent in Accounting
- * Information, routing (To / By First Carrier / to / by), WT/VAL and Other P/C, Flight/Date,
- * Handling Information, Rate Class, Commodity Item No., HS Code, AES/ITN, the charge boxes
- * and the place of execution. Constants: Sky2C as issuing agent with its IATA code,
- * NVD / NCV declared values, "XXX" insurance and "AS AGREED" total.
- */
-
-const ISSUING_AGENT = ["SKY 2 C FREIGHT SYSTEMS, INC", "1500 ATLANTIC ST", "UNION CITY, CA 94587"];
-const AGENT_IATA_CODE = "01126990012";
 const COPIES = ["ORIGINAL FOR AIRLINE", "ORIGINAL FOR CONSIGNEE", "ORIGINAL FOR SHIPPER"];
+const CARGO_ROWS = 12;
 
 const CARRIAGE_NOTICE =
   "It is agreed that the goods described herein are accepted in apparent good order and condition (except as noted) for carriage " +
@@ -31,14 +16,59 @@ function text(value: string): string {
   return escapeHtml(value).replace(/\r?\n/g, "<br/>");
 }
 
-function lines(values: string[]): string {
-  return values.map((v) => escapeHtml(v)).join("<br/>");
+function pc(selected: string): string {
+  const mark = (v: string) => `<span class="${selected.toUpperCase() === v ? "sel" : ""}">${v}</span>`;
+  return `<div class="pc">${mark("P")}${mark("C")}</div>`;
 }
 
-function facePage(d: HawbData, copy: string): string {
+function pair(prepaid: string, collect: string): string {
+  if (!prepaid && !collect) return "";
+  return `<div class="pair v"><span>${escapeHtml(prepaid)}</span><span>${escapeHtml(collect)}</span></div>`;
+}
+
+function cargoRows(d: HawbData): string {
+  const rows: string[] = [];
+  let used = 0;
+  let prevCommodity = "";
+  d.lines.forEach((l) => {
+    const nature: string[] = [];
+    if (l.commodity && l.commodity !== prevCommodity) nature.push(l.commodity);
+    prevCommodity = l.commodity || prevCommodity;
+    const dims = lineDimensions(l);
+    if (dims) nature.push(dims);
+    used += Math.max(1, nature.join("\n").split("\n").length, [l.rateClass, l.itemNo].filter(Boolean).length);
+    rows.push(`
+    <tr class="line">
+      <td class="v">${escapeHtml(l.pieces)}</td>
+      <td class="v r">${escapeHtml(l.grossKg)}</td>
+      <td class="v c">${l.grossKg ? "K" : ""}</td>
+      <td class="v">${text([l.rateClass, l.itemNo].filter(Boolean).join("\n"))}</td>
+      <td class="v r">${escapeHtml(l.chargeableKg)}</td>
+      <td class="v r">${escapeHtml(l.rate)}</td>
+      <td class="v c">${escapeHtml(l.total)}</td>
+      <td class="v">${text(nature.join("\n"))}</td>
+    </tr>`);
+  });
+  if (d.goodsNote) {
+    used += d.goodsNote.split(/\r?\n/).length;
+    rows.push(`<tr class="line"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="v">${text(d.goodsNote)}</td></tr>`);
+  }
+  const { volumeM3 } = awbTotals(d);
+  if (volumeM3 > 0) {
+    used += 1;
+    rows.push(`<tr class="line"><td class="v m3" colspan="2">M3 = ${volumeM3.toFixed(3)}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`);
+  }
+  const filler = Math.max(0, CARGO_ROWS - used);
+  return rows.join("") + `<tr class="line filler" style="height:${(filler * 0.2 + 0.05).toFixed(2)}in"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+}
+
+function facePage(d: HawbData, copy: string, kind: AwbKind): string {
+  const master = formatMasterAwb(d.awb, d.departureAirport);
+  const number = kind === "mawb" ? master : d.hawbNumber;
+  const { pieces } = awbTotals(d);
   return `
 <section class="page face">
-  <div class="mawb">${escapeHtml(d.masterAwb)}</div>
+  <div class="mawb">${escapeHtml(master)}</div>
   <table class="grid">
     <colgroup><col style="width:26%"/><col style="width:24%"/><col style="width:50%"/></colgroup>
     <tr>
@@ -50,7 +80,7 @@ function facePage(d: HawbData, copy: string): string {
       <td class="tall nopad">
         <div class="awb-head">
           <div class="nn"><span class="lbl">Not Negotiable</span><b>Air Waybill</b><span class="lbl c">Issued by</span></div>
-          <div class="hawb-no"><b>House AWB#</b> <span class="v">${escapeHtml(d.hawbNumber)}</span></div>
+          <div class="hawb-no"><b>${kind === "mawb" ? "Master AWB#" : "House AWB#"}</b> <span class="v">${escapeHtml(number)}</span></div>
         </div>
         <div class="v issued">${escapeHtml(d.issuedBy)}</div>
         <div class="copies">Copies 1, 2 and 3 of this Air Waybill are originals and have the same validity.</div>
@@ -65,12 +95,12 @@ function facePage(d: HawbData, copy: string): string {
       <td class="tall small">${escapeHtml(CARRIAGE_NOTICE)}</td>
     </tr>
     <tr>
-      <td colspan="2"><span class="lbl">Issuing Carriers Agent Name and City</span><div class="v">${lines(ISSUING_AGENT)}</div></td>
-      <td rowspan="3"><span class="lbl">Accounting Information</span><div class="v">${escapeHtml(d.hawbNumber)}</div></td>
+      <td colspan="2"><span class="lbl">Issuing Carriers Agent Name and City</span><div class="v">${text(d.issuingAgent)}</div></td>
+      <td rowspan="3"><span class="lbl">Accounting Information</span><div class="v">${text(d.accountingInfo)}</div></td>
     </tr>
     <tr>
-      <td><span class="lbl">Agent's IATA Code</span><div class="v">${AGENT_IATA_CODE}</div></td>
-      <td><span class="lbl">Account No.</span></td>
+      <td><span class="lbl">Agent's IATA Code</span><div class="v">${escapeHtml(d.agentIataCode)}</div></td>
+      <td><span class="lbl">Account No.</span><div class="v">${escapeHtml(d.accountNo)}</div></td>
     </tr>
     <tr>
       <td colspan="2"><span class="lbl">Airport of Departure (Addr. of First Carrier) and Requested Routing</span><div class="v">${escapeHtml(d.departureAirport)}</div></td>
@@ -79,28 +109,28 @@ function facePage(d: HawbData, copy: string): string {
 
   <table class="grid route">
     <tr>
-      <td style="width:7%"><span class="lbl">To</span></td>
-      <td style="width:17%"><span class="lbl">By First Carrier</span></td>
-      <td style="width:6%"><span class="lbl">to</span></td>
-      <td style="width:6%"><span class="lbl">by</span></td>
-      <td style="width:6%"><span class="lbl">to</span></td>
-      <td style="width:8%"><span class="lbl">by</span></td>
+      <td style="width:7%"><span class="lbl">To</span><div class="v">${escapeHtml(d.routeTo1)}</div></td>
+      <td style="width:17%"><span class="lbl">By First Carrier</span><div class="v">${escapeHtml(d.routeBy1)}</div></td>
+      <td style="width:6%"><span class="lbl">to</span><div class="v">${escapeHtml(d.routeTo2)}</div></td>
+      <td style="width:6%"><span class="lbl">by</span><div class="v">${escapeHtml(d.routeBy2)}</div></td>
+      <td style="width:6%"><span class="lbl">to</span><div class="v">${escapeHtml(d.routeTo3)}</div></td>
+      <td style="width:8%"><span class="lbl">by</span><div class="v">${escapeHtml(d.routeBy3)}</div></td>
       <td style="width:8%"><span class="lbl">Currency</span><div class="v">${escapeHtml(d.currency)}</div></td>
-      <td style="width:7%" class="c"><span class="lbl">WT/VAL</span><div class="pc"><span>P</span><span>C</span></div></td>
-      <td style="width:7%" class="c"><span class="lbl">Other</span><div class="pc"><span>P</span><span>C</span></div></td>
-      <td style="width:14%"><span class="lbl">Declared Value for Carriage</span><div class="v">NVD</div></td>
-      <td style="width:14%"><span class="lbl">Declared Value for Customs</span><div class="v">NCV</div></td>
+      <td style="width:7%" class="c"><span class="lbl">WT/VAL</span>${pc(d.wtVal)}</td>
+      <td style="width:7%" class="c"><span class="lbl">Other</span>${pc(d.other)}</td>
+      <td style="width:14%"><span class="lbl">Declared Value for Carriage</span><div class="v">${escapeHtml(d.declaredCarriage)}</div></td>
+      <td style="width:14%"><span class="lbl">Declared Value for Customs</span><div class="v">${escapeHtml(d.declaredCustoms)}</div></td>
     </tr>
   </table>
   <table class="grid route">
     <tr>
       <td style="width:24%"><span class="lbl">Airport of Destination</span><div class="v">${escapeHtml(d.destinationAirport)}</div></td>
-      <td style="width:13%"><span class="lbl">Flight/Date</span></td>
-      <td style="width:13%"><span class="lbl">For Carrier Use Only &nbsp; Flight/Date</span></td>
-      <td style="width:14%"><span class="lbl">Amount of Insurance</span><div class="v">XXX</div></td>
+      <td style="width:13%"><span class="lbl">Flight/Date</span><div class="v">${escapeHtml(d.flightDate)}</div></td>
+      <td style="width:13%"><span class="lbl">For Carrier Use Only &nbsp; Flight/Date</span><div class="v">${escapeHtml(d.carrierFlightDate)}</div></td>
+      <td style="width:14%"><span class="lbl">Amount of Insurance</span><div class="v">${escapeHtml(d.insurance)}</div></td>
       <td class="small">INSURANCE - if carrier offers insurance and such insurance is requested in accordance with conditions on reverse hereof indicate amount to be insured in figures in box marked Amount of insurance.</td>
     </tr>
-    <tr><td colspan="5" class="handling"><span class="lbl">Handling Information</span></td></tr>
+    <tr><td colspan="5" class="handling"><span class="lbl">Handling Information</span><div class="v">${text(d.handling)}</div></td></tr>
     <tr>
       <td colspan="5">
         <div class="licence">
@@ -119,45 +149,42 @@ function facePage(d: HawbData, copy: string): string {
     <tr class="head">
       <td>No. of Pieces</td><td>Gross Weight</td><td>kg lb</td><td>Rate Class<br/>Commodity Item No.</td><td>Chargeable Weight</td>
       <td>Rate / Charge</td><td>Total</td><td>Nature and Quantity of Goods<br/>(incl. Dimensions or Volume)</td>
-    </tr>
-    <tr class="body">
-      <td class="v">${escapeHtml(d.pieces)}${d.volumeM3 ? `<div class="m3">M3 = ${escapeHtml(d.volumeM3)}</div>` : ""}</td>
-      <td class="v r">${escapeHtml(d.grossWeightKg)}</td>
-      <td class="v c">${d.grossWeightKg ? "K" : ""}</td>
-      <td></td>
-      <td class="v r">${escapeHtml(d.chargeableWeightKg)}</td>
-      <td></td>
-      <td class="v c">AS AGREED</td>
-      <td class="v">${lines(d.goods)}</td>
-    </tr>
+    </tr>${cargoRows(d)}
     <tr class="totals">
-      <td class="v">${escapeHtml(d.pieces)}</td><td class="v r">${escapeHtml(d.grossWeightKg)}</td>
-      <td></td><td></td><td></td><td></td><td></td><td></td>
+      <td class="v">${pieces ? pieces : ""}</td><td class="v r">${escapeHtml(d.grossWeightKg)}</td>
+      <td class="v c">${d.grossWeightKg ? "K" : ""}</td><td></td><td class="v r">${escapeHtml(d.chargeableWeightKg)}</td><td></td><td></td><td></td>
     </tr>
   </table>
 
   <table class="grid charges">
     <colgroup><col style="width:21%"/><col style="width:21%"/><col style="width:58%"/></colgroup>
-    <tr><td class="c"><span class="lbl">Prepaid &nbsp; Weight Charge</span></td><td class="c"><span class="lbl">Collect</span></td><td rowspan="3"><span class="lbl">Other Charges</span></td></tr>
-    <tr><td colspan="2" class="c"><span class="lbl">Valuation Charge</span></td></tr>
-    <tr><td colspan="2" class="c"><span class="lbl">Tax</span></td></tr>
     <tr>
-      <td colspan="2" class="c"><span class="lbl">Total Other Charges Due Agent</span></td>
-      <td rowspan="2" class="tiny">${escapeHtml(CARRIAGE_NOTICE)}<div class="v">${escapeHtml(ISSUING_AGENT[0])}</div></td>
+      <td class="c"><span class="lbl">Prepaid &nbsp; Weight Charge</span><div class="v">${escapeHtml(d.weightChargePrepaid)}</div></td>
+      <td class="c"><span class="lbl">Collect</span><div class="v">${escapeHtml(d.weightChargeCollect)}</div></td>
+      <td rowspan="3"><span class="lbl">Other Charges</span><div class="v">${text(d.otherCharges)}</div></td>
     </tr>
-    <tr><td colspan="2" class="c"><span class="lbl">Total Other Charges Due Carrier</span></td></tr>
+    <tr><td colspan="2" class="c"><span class="lbl">Valuation Charge</span>${pair(d.valuationPrepaid, d.valuationCollect)}</td></tr>
+    <tr><td colspan="2" class="c"><span class="lbl">Tax</span>${pair(d.taxPrepaid, d.taxCollect)}</td></tr>
+    <tr>
+      <td colspan="2" class="c"><span class="lbl">Total Other Charges Due Agent</span>${pair(d.dueAgentPrepaid, d.dueAgentCollect)}</td>
+      <td rowspan="2" class="tiny">${escapeHtml(CARRIAGE_NOTICE)}<div class="v">${escapeHtml(d.shipperSignature)}</div></td>
+    </tr>
+    <tr><td colspan="2" class="c"><span class="lbl">Total Other Charges Due Carrier</span>${pair(d.dueCarrierPrepaid, d.dueCarrierCollect)}</td></tr>
     <tr><td colspan="2"></td><td class="sigline"><span class="lbl">Signature of Shipper or his Agent</span></td></tr>
     <tr>
-      <td class="c"><span class="lbl">Total Prepaid</span></td><td class="c"><span class="lbl">Total Collect</span></td>
-      <td><div class="exec v"><span>${escapeHtml(d.executedOn)}</span><span></span><span>${escapeHtml(d.signedBy)}</span></div></td>
+      <td class="c"><span class="lbl">Total Prepaid</span><div class="v">${escapeHtml(d.totalPrepaid)}</div></td>
+      <td class="c"><span class="lbl">Total Collect</span><div class="v">${escapeHtml(d.totalCollect)}</div></td>
+      <td><div class="exec v"><span>${escapeHtml(d.executedOn)}</span><span>${escapeHtml(d.executedAt)}</span><span>${escapeHtml(d.signedBy)}</span></div></td>
     </tr>
     <tr>
-      <td class="c"><span class="lbl">Currency Conversion Rates</span></td><td class="c"><span class="lbl">CC Charges in Dest Currency</span></td>
+      <td class="c"><span class="lbl">Currency Conversion Rates</span><div class="v">${escapeHtml(d.currencyConversion)}</div></td>
+      <td class="c"><span class="lbl">CC Charges in Dest Currency</span><div class="v">${escapeHtml(d.ccCharges)}</div></td>
       <td><div class="exec lbl"><span>Executed on (date)</span><span>at (place)</span><span>Signature of Issuing Carrier or its Agent</span></div></td>
     </tr>
     <tr>
-      <td class="c"><span class="lbl">For Carriers Use only at Destination</span></td><td class="c"><span class="lbl">Charges at Destination</span></td>
-      <td class="foot-cell"><div class="foot"><span class="lbl">Total Collect Charges</span><div><div class="v">${escapeHtml(d.hawbNumber)}</div><b>${escapeHtml(copy)}</b></div></div></td>
+      <td class="c"><span class="lbl">For Carriers Use only at Destination</span></td>
+      <td class="c"><span class="lbl">Charges at Destination</span><div class="v">${escapeHtml(d.chargesAtDestination)}</div></td>
+      <td class="foot-cell"><div class="foot"><span class="lbl">Total Collect Charges<span class="v">${escapeHtml(d.totalCollectCharges)}</span></span><div><div class="v">${escapeHtml(number)}</div><b>${escapeHtml(copy)}</b></div></div></td>
     </tr>
   </table>
 </section>`;
@@ -219,13 +246,14 @@ function conditionsPage(): string {
 </section>`;
 }
 
-export function hawb(data: HawbData): string {
-  const pages = COPIES.map((copy) => facePage(data, copy) + conditionsPage()).join("");
+export function hawb(data: HawbData, kind: AwbKind = "hawb"): string {
+  const pages = COPIES.map((copy) => facePage(data, copy, kind) + conditionsPage()).join("");
+  const master = formatMasterAwb(data.awb, data.departureAirport);
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
-<title>HAWB ${escapeHtml(data.hawbNumber)}</title>
+<title>${kind === "mawb" ? `MAWB ${escapeHtml(master)}` : `HAWB ${escapeHtml(data.hawbNumber)}`}</title>
 <style>
   @page { size: Letter; margin: 0.3in 0.35in; }
   * { box-sizing: border-box; }
@@ -254,9 +282,12 @@ export function hawb(data: HawbData): string {
   .handling { height: 0.45in; }
   .licence { display: flex; justify-content: space-between; align-items: baseline; font-size: 6.5pt; }
   table.cargo .head td { font-size: 6.3pt; text-align: center; vertical-align: middle; }
-  table.cargo .body td { height: 2.55in; }
+  table.cargo tr.line td { border-top: 0; border-bottom: 0; height: 0.2in; padding-top: 1px; padding-bottom: 1px; }
+  table.cargo tr.line:first-of-type td, table.cargo tr.head + tr.line td { padding-top: 4px; }
+  .pc .sel { border: 1px solid #000; border-radius: 50%; padding: 0 3px; font-weight: bold; }
+  .pair { display: flex; justify-content: space-around; }
   table.cargo .totals td { height: 0.2in; }
-  .m3 { margin-top: 2px; white-space: nowrap; }
+  .m3 { white-space: nowrap; }
   table.charges td { height: 0.24in; }
   .sigline { vertical-align: bottom !important; text-align: center; }
   .exec { display: flex; justify-content: space-between; gap: 6px; }

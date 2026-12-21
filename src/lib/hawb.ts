@@ -1,45 +1,64 @@
-import type { DomesticWarehouseShipment } from "@prisma/client";
+import type { DomesticWarehouseShipment, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { LAYOUT_GROUPS } from "@/lib/zohoLayouts";
-import { buildHawbData } from "@/lib/pdf/hawbData";
+import { asZohoFields } from "@/lib/shipmentLayoutFields";
+import { awbShipmentUpdate, buildHawbData, formatMasterAwb, normalizeAwbForm, type AwbFormValues, type AwbKind } from "@/lib/pdf/hawbData";
 import { hawb } from "@/lib/pdf/templates/hawb";
 import { renderHtmlToPdf } from "@/lib/pdf/renderToPdf";
 
-/**
- * House Air Waybill for Air Ops (parent) shipments, generated on demand ("Generate HAWB").
- * Kept in GeneratedDocument like the Pickup BOL (src/lib/pickupBol.ts) — TMS only.
- */
-
 export const HAWB_DOC_TYPE = "hawb";
+export const MAWB_DOC_TYPE = "mawb";
+export const AWB_DOC_TYPE: Record<AwbKind, string> = { hawb: HAWB_DOC_TYPE, mawb: MAWB_DOC_TYPE };
 
 const AIR_OPS_GROUP = LAYOUT_GROUPS.find((g) => g.department === "Air Ops");
 const AIR_OPS_LAYOUT_NAMES = new Set(AIR_OPS_GROUP?.layouts.map((l) => l.name) ?? []);
 
-/** True for shipments from the Air Ops department (by department, else layout). */
 export function isAirOpsShipment(s: Pick<DomesticWarehouseShipment, "zohoDepartmentId" | "zohoLayoutName">): boolean {
   if (AIR_OPS_GROUP && s.zohoDepartmentId === AIR_OPS_GROUP.zohoDepartmentId) return true;
   return !!s.zohoLayoutName && AIR_OPS_LAYOUT_NAMES.has(s.zohoLayoutName);
 }
 
-/** Renders and saves a new HAWB version; `signedBy` prints as the issuing agent's signature. */
-export async function generateHawb(shipment: DomesticWarehouseShipment, signedBy: string | null, userId?: string) {
+async function baseData(kind: AwbKind, shipment: DomesticWarehouseShipment, signedBy: string | null): Promise<AwbFormValues> {
   const ids = [shipment.shipperId, shipment.consigneeId].filter((id): id is string => !!id);
   const clients = ids.length
     ? await prisma.client.findMany({ where: { id: { in: ids } }, select: { id: true, clientId: true } })
     : [];
   const clientIdOf = (id: string | null) => clients.find((c) => c.id === id)?.clientId ?? null;
-  const data = buildHawbData(shipment, signedBy, {
-    shipperCode: clientIdOf(shipment.shipperId),
-    consigneeCode: clientIdOf(shipment.consigneeId),
-  });
-  const pdf = await renderHtmlToPdf(hawb(data));
+  return buildHawbData(
+    shipment,
+    signedBy,
+    { shipperCode: clientIdOf(shipment.shipperId), consigneeCode: clientIdOf(shipment.consigneeId) },
+    new Date(),
+    kind
+  );
+}
+
+export async function awbFormDefaults(kind: AwbKind, shipment: DomesticWarehouseShipment, signedBy: string | null): Promise<AwbFormValues> {
+  return baseData(kind, shipment, signedBy);
+}
+
+export async function generateAwb(
+  kind: AwbKind,
+  shipment: DomesticWarehouseShipment,
+  signedBy: string | null,
+  userId?: string,
+  form?: AwbFormValues
+) {
+  const initial = await baseData(kind, shipment, signedBy);
+  const data = form ? normalizeAwbForm(form) : initial;
+  const update = form ? awbShipmentUpdate(kind, initial, data) : null;
+
+  const pdf = await renderHtmlToPdf(hawb(data, kind));
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
-  return prisma.generatedDocument.create({
+  const number = (kind === "mawb" ? formatMasterAwb(data.awb, data.departureAirport) : data.hawbNumber) || shipment.fileNumber;
+  const fileName = `${kind.toUpperCase()}_${number.replace(/[^\w.-]+/g, "_")}_${stamp}.pdf`;
+
+  const createDoc = prisma.generatedDocument.create({
     data: {
       shipmentId: shipment.id,
       fileNumber: shipment.fileNumber,
-      docType: HAWB_DOC_TYPE,
-      fileName: `HAWB_${data.hawbNumber.replace(/[^\w.-]+/g, "_")}_${stamp}.pdf`,
+      docType: AWB_DOC_TYPE[kind],
+      fileName,
       pdf: new Uint8Array(pdf),
       dataHash: "",
       source: "MANUAL",
@@ -47,11 +66,29 @@ export async function generateHawb(shipment: DomesticWarehouseShipment, signedBy
     },
     select: { id: true, fileName: true, source: true, createdAt: true },
   });
+
+  if (!update || update.saved.length === 0) {
+    return { doc: await createDoc, saved: [] as string[] };
+  }
+
+  const zohoFields =
+    Object.keys(update.zohoFields).length > 0
+      ? ({ ...asZohoFields(shipment.zohoFields), ...update.zohoFields } as Prisma.InputJsonValue)
+      : undefined;
+  const [doc] = await prisma.$transaction([
+    createDoc,
+    prisma.domesticWarehouseShipment.update({
+      where: { id: shipment.id },
+      data: { ...update.columns, ...(zohoFields ? { zohoFields } : {}), updatedBy: userId ?? null },
+      select: { id: true },
+    }),
+  ]);
+  return { doc, saved: update.saved };
 }
 
-export async function listHawbs(shipmentId: string) {
+export async function listAwbs(kind: AwbKind, shipmentId: string) {
   return prisma.generatedDocument.findMany({
-    where: { shipmentId, docType: HAWB_DOC_TYPE },
+    where: { shipmentId, docType: AWB_DOC_TYPE[kind] },
     orderBy: { createdAt: "desc" },
     select: { id: true, fileName: true, source: true, createdAt: true },
   });

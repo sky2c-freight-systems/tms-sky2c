@@ -6,7 +6,7 @@ import Link from "next/link";
 import ShipmentForm, { EMPTY_SHIPMENT_FORM_VALUES, shipmentToFormValues, type ShipmentFormValues } from "@/components/ShipmentForm";
 import Spinner from "@/components/Spinner";
 import PickupBolPanel from "@/components/PickupBolPanel";
-import HawbPanel from "@/components/HawbPanel";
+import AwbPanel from "@/components/AwbPanel";
 import LegacyDetailsPanel from "@/components/LegacyDetailsPanel";
 import { SHIPMENT_STATUS_LABELS } from "@/lib/enumLabels";
 
@@ -29,11 +29,13 @@ export default function ShipmentEditPage() {
   const [isDispatch, setIsDispatch] = useState(false);
   const [isAirOps, setIsAirOps] = useState(false);
   const [legacy, setLegacy] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [formVersion, setFormVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      setLoading(true);
+      if (reloadKey === 0) setLoading(true);
       try {
         const res = await fetch(`/api/shipments/${fileNumber}`);
         if (res.status === 404) {
@@ -44,6 +46,7 @@ export default function ShipmentEditPage() {
         const { data, parent, children, isDispatch, isAirOps } = await res.json();
         if (!cancelled) {
           setValues(shipmentToFormValues(data));
+          setFormVersion((v) => v + 1);
           setParent(parent ?? null);
           setChildren(children ?? []);
           setIsDispatch(!!isDispatch);
@@ -59,11 +62,11 @@ export default function ShipmentEditPage() {
     return () => {
       cancelled = true;
     };
-  }, [fileNumber]);
+  }, [fileNumber, reloadKey]);
 
   if (notFound) {
     return (
-      <div className="mx-auto max-w-4xl p-6">
+      <div className="mx-auto max-w-5xl p-6">
         <Link href="/shipments" className="mb-4 inline-block text-sm text-blue-600 hover:underline dark:text-blue-400">
           &larr; Back to Shipments
         </Link>
@@ -73,7 +76,7 @@ export default function ShipmentEditPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl p-6">
+    <div className="mx-auto max-w-5xl p-6">
       <Link href="/shipments" className="mb-2 inline-block text-sm text-blue-600 hover:underline dark:text-blue-400">
         &larr; Back to Shipments
       </Link>
@@ -87,7 +90,7 @@ export default function ShipmentEditPage() {
         </p>
       )}
       {children.length > 0 && (
-        <div className="mb-4 rounded border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+        <div className="ui-card mb-4 p-4 text-sm">
           <p className="mb-1.5 text-xs font-medium text-zinc-500">Child shipments ({children.length})</p>
           <ul className="space-y-1">
             {children.map((c) => (
@@ -115,9 +118,10 @@ export default function ShipmentEditPage() {
         <>
           {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
           {isDispatch && <PickupBolPanel fileNumber={fileNumber} />}
-          {isAirOps && <HawbPanel fileNumber={fileNumber} />}
+          {isAirOps && <AwbPanel kind="hawb" fileNumber={fileNumber} onSaved={() => setReloadKey((k) => k + 1)} />}
+          {isAirOps && <AwbPanel kind="mawb" fileNumber={fileNumber} onSaved={() => setReloadKey((k) => k + 1)} />}
           <LegacyDetailsPanel legacy={legacy} />
-          <ShipmentForm mode="edit" fileNumber={fileNumber} initialValues={values} />
+          <ShipmentForm key={formVersion} mode="edit" fileNumber={fileNumber} initialValues={values} />
         </>
       )}
     </div>
