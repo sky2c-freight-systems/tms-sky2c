@@ -156,28 +156,28 @@ export default function LookupsPage() {
       <form onSubmit={submitNew} className="mb-4 flex flex-col gap-2 rounded border border-dashed border-zinc-300 p-3 sm:flex-row sm:items-end dark:border-zinc-700">
         <div className="grid flex-1 grid-cols-3 gap-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Value (key)</label>
+            <label className="ui-label mb-1 block">Value (key)</label>
             <input
-              className="w-full rounded border border-zinc-300 px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-brand"
+              className="ui-input w-full"
               value={newRow.value}
               onChange={(e) => setNewRow({ ...newRow, value: e.target.value })}
               disabled={adding}
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Label</label>
+            <label className="ui-label mb-1 block">Label</label>
             <input
-              className="w-full rounded border border-zinc-300 px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-brand"
+              className="ui-input w-full"
               value={newRow.label}
               onChange={(e) => setNewRow({ ...newRow, label: e.target.value })}
               disabled={adding}
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Sort Order</label>
+            <label className="ui-label mb-1 block">Sort Order</label>
             <input
               type="number"
-              className="w-full rounded border border-zinc-300 px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-brand"
+              className="ui-input w-full"
               value={newRow.sortOrder}
               onChange={(e) => setNewRow({ ...newRow, sortOrder: e.target.value })}
               disabled={adding}
@@ -211,14 +211,14 @@ export default function LookupsPage() {
                 <tr key={row.id} className="border-t border-zinc-100 dark:border-zinc-800">
                   <td className="px-3 py-2">
                     <input
-                      className="w-full rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-brand"
+                      className="ui-input ui-input-sm w-full"
                       value={editRow.value}
                       onChange={(e) => setEditRow({ ...editRow, value: e.target.value })}
                     />
                   </td>
                   <td className="px-3 py-2">
                     <input
-                      className="w-full rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-brand"
+                      className="ui-input ui-input-sm w-full"
                       value={editRow.label}
                       onChange={(e) => setEditRow({ ...editRow, label: e.target.value })}
                     />
@@ -226,7 +226,7 @@ export default function LookupsPage() {
                   <td className="px-3 py-2">
                     <input
                       type="number"
-                      className="w-20 rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-brand"
+                      className="ui-input ui-input-sm w-20"
                       value={editRow.sortOrder}
                       onChange={(e) => setEditRow({ ...editRow, sortOrder: e.target.value })}
                     />

@@ -11,8 +11,8 @@ import type { ReactNode } from "react";
 export function LookupBox({ disabled, children }: { disabled?: boolean; children: ReactNode }) {
   return (
     <div
-      className={`flex items-center rounded-md border border-zinc-300 shadow-sm transition focus-within:border-zinc-500 focus-within:ring-2 focus-within:ring-zinc-200 dark:border-zinc-700 dark:focus-within:ring-zinc-700 ${
-        disabled ? "bg-zinc-100 dark:bg-zinc-800" : "bg-white dark:bg-brand"
+      className={`flex h-9 items-center rounded-lg border border-zinc-300 shadow-xs transition-[border-color,box-shadow] duration-150 hover:border-zinc-400 focus-within:border-brand focus-within:ring-3 focus-within:ring-brand/15 ${
+        disabled ? "bg-zinc-50" : "bg-white"
       }`}
     >
       <SearchIcon className="pointer-events-none ml-2.5 h-4 w-4 shrink-0 text-zinc-400" />
@@ -22,7 +22,7 @@ export function LookupBox({ disabled, children }: { disabled?: boolean; children
 }
 
 export const lookupInputClass =
-  "min-w-0 flex-1 bg-transparent px-2 py-1.5 text-sm placeholder:text-zinc-400 focus:outline-none disabled:cursor-not-allowed";
+  "min-w-0 flex-1 bg-transparent px-2 py-1.5 text-[13px] text-ink placeholder:text-zinc-400 focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-500";
 
 export function LookupIconButton({
   title,

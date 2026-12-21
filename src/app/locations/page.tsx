@@ -119,7 +119,7 @@ export default function LocationsPage() {
       <h1 className="mb-4 text-xl font-semibold">Locations</h1>
 
       <input
-        className="mb-3 w-full max-w-sm rounded border border-zinc-300 px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-brand"
+        className="ui-input mb-3 w-full max-w-sm"
         placeholder="Search by name, city, state, or code..."
         value={q}
         onChange={(e) => setQ(e.target.value)}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ClientLookupField from "@/components/ClientLookupField";
 import LocationLookupField from "@/components/LocationLookupField";
+import CargoDetailsTable from "@/components/CargoDetailsTable";
 import {
   DOMESTIC_TYPE_LABELS,
   INCOTERMS_LABELS,
@@ -247,9 +248,8 @@ export interface ShipmentFormProps {
   lockDomesticType?: boolean;
 }
 
-const fieldLabelClass = "text-xs font-medium text-zinc-600 dark:text-zinc-400";
-const inputClass =
-  "rounded border border-zinc-300 px-2.5 py-1.5 text-sm focus:border-zinc-500 focus:outline-none disabled:bg-zinc-100 dark:border-zinc-700 dark:bg-brand dark:disabled:bg-zinc-800";
+const fieldLabelClass = "ui-label";
+const inputClass = "ui-input";
 
 function TextField({
   label,
@@ -623,9 +623,9 @@ function LayoutFieldInput({
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-3 border-t border-zinc-200 pt-4 first:border-t-0 first:pt-0 dark:border-zinc-800">
-      <h2 className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">{title}</h2>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">{children}</div>
+    <section className="ui-card space-y-4 p-4 sm:p-5">
+      <h2 className="ui-section-title">{title}</h2>
+      <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 md:grid-cols-3">{children}</div>
     </section>
   );
 }
@@ -758,6 +758,17 @@ export default function ShipmentForm({ mode, fileNumber, initialValues, lockDome
     statusOptions.push({ value: values.status, label: SHIPMENT_STATUS_LABELS[values.status] ?? values.status });
   }
 
+  const cargoTable = (
+    <CargoDetailsTable
+      palletsDimensions={values.palletsDimensions}
+      grossWeight={values.grossWeight}
+      volumetricWeight={values.volumetricWeight}
+      chargeableWeight={values.chargeableWeight}
+      commodity={values.cargoDescription}
+      stackable={values.stackableTurnable}
+    />
+  );
+
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
       <Section title="Identification">
@@ -798,6 +809,7 @@ export default function ShipmentForm({ mode, fileNumber, initialValues, lockDome
         ? layout.sections.map((section) => (
             <Section key={section.title} title={section.title}>
               {section.fields.map(renderLayoutField)}
+              {section.fields.some((f) => f.apiName === "cf_pallets_x_dimensions") && cargoTable}
             </Section>
           ))
         : ZOHO_SECTIONS.map((section) => (
@@ -815,6 +827,7 @@ export default function ShipmentForm({ mode, fileNumber, initialValues, lockDome
               />
             )
           )}
+          {section.items.some((item) => item.kind === "extra" && item.field.key === "palletsDimensions") && cargoTable}
         </Section>
       ))}
 

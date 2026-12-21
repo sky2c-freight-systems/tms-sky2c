@@ -75,7 +75,7 @@ export default function QuotesPage() {
 
       <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center">
         <input
-          className="w-full max-w-sm rounded border border-zinc-300 px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-brand"
+          className="ui-input w-full max-w-sm"
           placeholder="Search by quote #, contact, or location..."
           value={q}
           onChange={(e) => {

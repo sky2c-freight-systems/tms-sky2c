@@ -79,7 +79,7 @@ export default function NewShipmentPage() {
           </p>
           <div className="mb-3 flex flex-wrap gap-2">
             <input
-              className="w-full max-w-sm rounded border border-zinc-300 px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-brand"
+              className="ui-input w-full max-w-sm"
               placeholder="Search by file number, origin, or destination..."
               value={q}
               onChange={(e) => setQ(e.target.value)}

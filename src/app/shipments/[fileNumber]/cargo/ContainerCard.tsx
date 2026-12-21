@@ -138,9 +138,8 @@ function itemFormToPayload(f: ItemForm) {
   };
 }
 
-const inputClass =
-  "w-full rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-brand";
-const labelClass = "mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400";
+const inputClass = "ui-input ui-input-sm w-full";
+const labelClass = "ui-label mb-1 block";
 const btnClass = "rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800";
 const btnPrimaryClass = "rounded bg-brand px-2 py-1 text-xs text-white hover:bg-brand-dark disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900";
 const btnDangerClass = "rounded border border-red-300 px-2 py-1 text-xs text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950";

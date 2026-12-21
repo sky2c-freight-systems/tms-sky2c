@@ -135,7 +135,7 @@ export default function ClientLookupField({ label, role, value, onChange, requir
 
   return (
     <div className="flex flex-col gap-1">
-      <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+      <label className="ui-label">
         {label} {required && <span className="text-red-500">*</span>}
       </label>
       <div className="relative" ref={containerRef}>
@@ -259,7 +259,7 @@ function ClientSearchModal({
     <ModalShell title="Search Clients" onClose={onClose} wide>
       <input
         autoFocus
-        className="mb-3 w-full rounded border border-zinc-300 px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-brand"
+        className="ui-input mb-3 w-full"
         placeholder="Search by name or client ID..."
         value={q}
         onChange={(e) => setQ(e.target.value)}

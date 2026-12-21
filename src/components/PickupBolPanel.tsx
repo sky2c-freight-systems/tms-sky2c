@@ -93,7 +93,7 @@ export default function PickupBolPanel({ fileNumber }: { fileNumber: string }) {
   }
 
   return (
-    <div className="mb-4 rounded border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+    <div className="ui-card mb-4 p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Pickup Bill of Lading</h2>
         <div className="flex flex-wrap items-center gap-4">

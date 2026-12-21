@@ -119,7 +119,7 @@ export default function LegacyDetailsPanel({ legacy }: { legacy: unknown }) {
   const l = legacy as Legacy;
   const issues = Array.isArray(l.issues) ? (l.issues as string[]) : [];
   return (
-    <details className="mb-4 rounded border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+    <details className="ui-card mb-4 p-4 text-sm">
       <summary className="cursor-pointer text-xs font-medium text-zinc-500">
         Previous system details ({String(l.file ?? "import")}, {l.sheet ? `sheet ${String(l.sheet)}, ` : ""}row {String(l.sheetRow ?? "")})
       </summary>

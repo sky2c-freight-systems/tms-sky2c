@@ -57,9 +57,8 @@ export interface LocationFormProps {
   layout?: "stacked" | "inline";
 }
 
-const inputClass =
-  "w-full rounded border border-zinc-300 px-2.5 py-1.5 text-sm focus:border-zinc-500 focus:outline-none disabled:bg-zinc-100 dark:border-zinc-700 dark:bg-brand dark:disabled:bg-zinc-800";
-const labelClass = "block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1";
+const inputClass = "ui-input w-full";
+const labelClass = "ui-label mb-1 block";
 
 export default function LocationForm({ values, onChange, disabled, layout = "stacked" }: LocationFormProps) {
   function set<K extends keyof LocationFormValues>(key: K, value: LocationFormValues[K]) {

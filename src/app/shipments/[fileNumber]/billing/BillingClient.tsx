@@ -126,9 +126,8 @@ function invoiceToFormValues(inv: ArInvoiceRow): InvoiceFormValues {
   };
 }
 
-const inputClass =
-  "w-full rounded border border-zinc-300 px-2.5 py-1.5 text-sm focus:border-zinc-500 focus:outline-none disabled:bg-zinc-100 dark:border-zinc-700 dark:bg-brand dark:disabled:bg-zinc-800";
-const labelClass = "text-xs font-medium text-zinc-600 dark:text-zinc-400";
+const inputClass = "ui-input w-full";
+const labelClass = "ui-label";
 const buttonClass =
   "rounded border border-zinc-300 px-2.5 py-1 text-xs hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800";
 const primaryButtonClass =
