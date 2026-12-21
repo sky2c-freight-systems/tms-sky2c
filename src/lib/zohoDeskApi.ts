@@ -55,28 +55,12 @@ async function refreshAccessToken(): Promise<CachedToken> {
   return token;
 }
 
-// After a failed refresh, further attempts fail fast for this long instead of hitting
-// Zoho again. Zoho locks out a refresh token that's retried in a tight loop ("You have
-// made too many requests continuously"), which otherwise happens when credentials are
-// wrong — every webhook made several API calls, each one re-trying the refresh.
-const REFRESH_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
-let lastRefreshFailure: { at: number; message: string } | null = null;
-
 async function getAccessToken(): Promise<string> {
   if (cachedToken && cachedToken.expiresAt > Date.now()) {
     return cachedToken.accessToken;
   }
-  if (lastRefreshFailure && Date.now() - lastRefreshFailure.at < REFRESH_FAILURE_COOLDOWN_MS) {
-    throw new Error(`${lastRefreshFailure.message} (not retrying during cooldown)`);
-  }
-  try {
-    const token = await refreshAccessToken();
-    lastRefreshFailure = null;
-    return token.accessToken;
-  } catch (err) {
-    lastRefreshFailure = { at: Date.now(), message: err instanceof Error ? err.message : String(err) };
-    throw err;
-  }
+  const token = await refreshAccessToken();
+  return token.accessToken;
 }
 
 /**
@@ -94,8 +78,6 @@ async function zohoDeskRequest<T = unknown>(
     searchParams?: Record<string, string>;
     body?: unknown;
     treatNotFoundAsEmpty?: boolean;
-    /** Extra statuses (beyond 404 via treatNotFoundAsEmpty) that mean "nothing here" for this endpoint. */
-    emptyOnStatuses?: number[];
     headers?: Record<string, string>;
   } = {},
   isRetry = false
@@ -133,9 +115,6 @@ async function zohoDeskRequest<T = unknown>(
   if (res.status === 404 && opts.treatNotFoundAsEmpty) {
     return null;
   }
-  if (opts.emptyOnStatuses?.includes(res.status)) {
-    return null;
-  }
 
   if (!res.ok) {
     const body = await res.text().catch(() => "");
@@ -171,29 +150,6 @@ export async function updateTicket(ticketId: string, payload: Record<string, unk
 }
 
 /**
- * AfterShip tracking updates (src/lib/aftershipZohoSync.ts) have their own gate,
- * AFTERSHIP_ZOHO_UPDATE_ENABLED, so they can be turned on without the fileNumber/status
- * push-back that ZOHO_DESK_PUSH_ENABLED controls. Callers check it and dry-run when off.
- */
-export function isAftershipZohoUpdateEnabled(): boolean {
-  return process.env.AFTERSHIP_ZOHO_UPDATE_ENABLED === "true";
-}
-
-/** PATCHes ticket custom fields for an AfterShip update. No-op unless that gate is on. */
-export async function updateTicketFieldsFromAftership(ticketId: string, cf: Record<string, string>): Promise<void> {
-  if (!isAftershipZohoUpdateEnabled()) return;
-  await zohoDeskRequest("PATCH", `/api/v1/tickets/${encodeURIComponent(ticketId)}`, { body: { cf } });
-}
-
-/** Adds a private (agent-only) HTML comment to a ticket. No-op unless the AfterShip gate is on. */
-export async function addPrivateTicketComment(ticketId: string, content: string): Promise<void> {
-  if (!isAftershipZohoUpdateEnabled()) return;
-  await zohoDeskRequest("POST", `/api/v1/tickets/${encodeURIComponent(ticketId)}/comments`, {
-    body: { isPublic: false, contentType: "html", content },
-  });
-}
-
-/**
  * Pushes the generated shipment fileNumber onto the originating ticket's custom
  * "Reference Number" field. Best-effort by design — callers should catch and log
  * rather than let this block shipment creation, same philosophy as the rest of the
@@ -207,9 +163,7 @@ export async function addPrivateTicketComment(ticketId: string, content: string)
  * the file number into the wrong field instead of failing loudly.
  */
 export async function pushFileNumberToZohoTicket(ticketId: string, fileNumber: string): Promise<void> {
-  // The ZOHO_DESK_PUSH_ENABLED gate is enforced centrally in updateTicket; checked here too
-  // so a deployment with push turned off doesn't also need the field name configured.
-  if (process.env.ZOHO_DESK_PUSH_ENABLED !== "true") return;
+  // The ZOHO_DESK_PUSH_ENABLED gate is enforced centrally in updateTicket.
   const fieldApiName = requireEnv("ZOHO_DESK_REFERENCE_NUMBER_FIELD");
   await updateTicket(ticketId, { cf: { [fieldApiName]: fileNumber } });
 }
@@ -223,21 +177,21 @@ export async function pushFileNumberToZohoTicket(ticketId: string, fileNumber: s
 const PARENT_CHILD_HEADERS = { featureFlags: "lookUp" };
 
 /**
- * Full ticket, including `relationshipType` / `parentTicket`, in roughly the same shape as
- * a webhook payload — so it can go straight into createShipmentForTicket for a child
- * ticket whose own department isn't covered by the webhook. The contact isn't included
- * (that needs a contacts scope): a child shipment takes its account from the parent.
+ * Full ticket, including `relationshipType` / `parentTicket` and the contact, in roughly
+ * the same shape as a webhook payload — so it can go straight into createShipmentForTicket
+ * for a child ticket whose own department isn't covered by the webhook.
  */
 export async function getTicketWithRelationship(ticketId: string): Promise<Record<string, unknown> | null> {
   return zohoDeskRequest<Record<string, unknown>>("GET", `/api/v1/tickets/${encodeURIComponent(ticketId)}`, {
+    searchParams: { include: "contacts" },
     headers: PARENT_CHILD_HEADERS,
   });
 }
 
 /**
  * Ids of every child ticket of a parent ticket, via Zoho's parent-child related list
- * (max 50 per page). Confirmed live against Sky2C's org: `{ data: [{ id, ticketNumber,
- * relationshipType: "Child", ... }] }`, paged with from=0.
+ * (max 50 per page). The item shape isn't confirmed against this org yet, so each id is
+ * read from whichever of the plausible keys is present.
  */
 export async function listChildTicketIds(parentTicketId: string): Promise<string[]> {
   const PAGE = 50;
@@ -253,13 +207,10 @@ export async function listChildTicketIds(parentTicketId: string): Promise<string
       },
       headers: PARENT_CHILD_HEADERS,
       treatNotFoundAsEmpty: true,
-      // Confirmed live: a ticket that isn't a parent gets 422 "entityId is invalid"
-      // rather than an empty list.
-      emptyOnStatuses: [422],
     });
     const items = res?.data ?? [];
     for (const item of items) {
-      const id = item.id;
+      const id = item.id ?? item.entityId ?? item.ticketId;
       if (id) ids.add(String(id));
     }
     if (items.length < PAGE) break;

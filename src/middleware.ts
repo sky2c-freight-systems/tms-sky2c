@@ -11,25 +11,15 @@ import type { CustomerSessionData } from "@/lib/customerSession";
 
 const PUBLIC_PATHS = ["/login", "/api/auth/login"];
 
-// Zoho/AfterShip/QuickBooks webhook endpoints authenticate themselves (shared-secret header /
+// Zoho/QuickBooks webhook endpoints authenticate themselves (shared-secret header /
 // OAuth callback) rather than via the interactive session cookie — see each route.
-const WEBHOOK_PREFIXES = ["/api/webhooks/zoho", "/api/webhooks/aftership", "/api/quickbooks/callback"];
-
-// Zoho Desk widget API: authenticated by the X-API-Key header inside each route
-// (src/lib/zohoWidgetAuth.ts). The key is checked only there, so it opens nothing else.
-const ZOHO_WIDGET_PREFIX = "/api/zoho/";
+const WEBHOOK_PREFIXES = ["/api/webhooks/zoho", "/api/quickbooks/callback"];
 
 // Customer-facing shipment tracking, intentionally reachable without a login the same
 // way any carrier's tracking page is. The route itself returns only milestone/routing
 // data — never pricing, client records or invoices — so possessing a tracking number
 // grants no access to commercial detail. See src/app/api/tracking/[code]/route.ts.
 const PUBLIC_PREFIXES = ["/tracking", "/api/tracking"];
-
-// CBP AESDirect WebLink return URLs. CBP sends the user's browser back here after a filing
-// or status inquiry; a cross-site POST wouldn't carry the Lax staff cookie, and an expired
-// session must not lose CBP's result. These routes touch no data — they only redirect to
-// the AES page, which stays behind staff auth. See src/app/api/aes/return/.
-const AES_RETURN_PREFIXES = ["/api/aes/return", "/api/aes/weblink/return"];
 
 // Customer portal: registration/login themselves must be reachable without a customer
 // session (that's the whole point), but everything else under /customer and
@@ -49,8 +39,6 @@ export async function middleware(request: NextRequest) {
   if (
     PUBLIC_PATHS.includes(pathname) ||
     WEBHOOK_PREFIXES.some((p) => pathname.startsWith(p)) ||
-    AES_RETURN_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
-    pathname.startsWith(ZOHO_WIDGET_PREFIX) ||
     PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
     CUSTOMER_PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
     pathname.startsWith("/_next") ||
@@ -89,8 +77,7 @@ export async function middleware(request: NextRequest) {
       return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
     }
     const loginUrl = new URL("/login", request.url);
-    // Keep the query string too (e.g. CBP's ITN/STA on the AES page) so it survives a login.
-    loginUrl.searchParams.set("from", `${pathname}${request.nextUrl.search}`);
+    loginUrl.searchParams.set("from", pathname);
     return NextResponse.redirect(loginUrl);
   }
 

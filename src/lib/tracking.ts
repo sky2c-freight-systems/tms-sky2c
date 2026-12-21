@@ -23,73 +23,10 @@ export const TRACKING_MILESTONES: ShipmentStatus[] = [
 ];
 
 /** Statuses that end the journey — the progress bar stops advancing and renders as terminal. */
-const TERMINAL_STATUSES: ShipmentStatus[] = ["DELIVERED", "CLOSED", "CANCELLED", "CANCELLED_RESET", "DUPLICATE"];
-
-const PROCESSING = "Your shipment is being processed by our team.";
-const BOOKING = "We're arranging space for your shipment with the airline.";
-
-/**
- * Customer-facing labels for Zoho's internal workflow statuses (the tracking page and
- * customer portal). Statuses not listed show their normal label.
- */
-const CUSTOMER_LABELS: Partial<Record<ShipmentStatus, string>> = {
-  GENERATE_SHIPPER_REQUEST: "Processing",
-  COORDINATING_WITH_SHIPPER: "Processing",
-  GENERATE_PICKUP_REQUEST: "Processing",
-  GENERATE_BOOKING_REQUEST: "Processing",
-  IN_PROGRESS: "Processing",
-  OTHER_COMMUNICATION: "Processing",
-  COMMUNICATION_INITIATED: "Processing",
-  REQUEST_SENT_TO_AIRLINE: "Booking in Progress",
-  REBOOKING_REQUEST: "Booking in Progress",
-  AIRLINE_ESCALATION: "Booking in Progress",
-  BOOKING_COMPLETED: "Booked",
-  BOOKING_DETAILS_SENT: "Booked",
-  PICKUP_SCHEDULE_DETAIL_SENT: "Pickup Arranged",
-  GENERATE_DROP_REQUEST: "At Warehouse",
-  ON_HAND_DETAILS_SENT: "At Warehouse",
-  CARGO_ON_HAND: "At Warehouse",
-  DROP_DETAILS_SENT: "In Transit to Port",
-  TRANSIT_TO_PORT: "In Transit to Port",
-  AWB_DRAFT: "Delivered to Port",
-  CARGO_DROP_COMPLETED: "Delivered to Port",
-  POD_DETAILS_SENT: "Delivered to Port",
-  PRE_ALERT_DRAFT: "Delivered to Port",
-  PRE_ALERT_SENT: "Departed",
-  CANCELLED_RESET: "Cancelled",
-  DUPLICATE: "Cancelled",
-};
+const TERMINAL_STATUSES: ShipmentStatus[] = ["DELIVERED", "CLOSED", "CANCELLED"];
 
 /** Customer-facing one-liners. The enum label alone ("On Hand") doesn't tell a customer what happened. */
 const STATUS_BLURBS: Record<ShipmentStatus, string> = {
-  GENERATE_SHIPPER_REQUEST: PROCESSING,
-  COORDINATING_WITH_SHIPPER: PROCESSING,
-  GENERATE_PICKUP_REQUEST: PROCESSING,
-  GENERATE_BOOKING_REQUEST: PROCESSING,
-  IN_PROGRESS: PROCESSING,
-  OTHER_COMMUNICATION: PROCESSING,
-  COMMUNICATION_INITIATED: PROCESSING,
-  REQUEST_SENT_TO_AIRLINE: BOOKING,
-  REBOOKING_REQUEST: BOOKING,
-  AIRLINE_ESCALATION: BOOKING,
-  BOOKING_COMPLETED: "Your shipment is booked with the airline.",
-  BOOKING_DETAILS_SENT: "Your shipment is booked with the airline.",
-  PICKUP_ARRANGED: "A pickup has been arranged for your shipment.",
-  PICKUP_SCHEDULE_DETAIL_SENT: "A pickup has been arranged for your shipment.",
-  TRANSIT_TO_WAREHOUSE: "Your shipment is on its way to our warehouse.",
-  CARGO_ON_HAND: "Your shipment has arrived at our warehouse.",
-  ON_HAND_DETAILS_SENT: "Your shipment has arrived at our warehouse.",
-  GENERATE_DROP_REQUEST: "Your shipment is at our warehouse and being prepared for the airport.",
-  TRANSIT_TO_PORT: "Your shipment is on its way to the airport.",
-  IN_TRANSIT_TO_PORT: "Your shipment is on its way to the airport.",
-  DROP_DETAILS_SENT: "Your shipment is on its way to the airport.",
-  AWB_DRAFT: "Your shipment has been delivered to the airport.",
-  CARGO_DROP_COMPLETED: "Your shipment has been delivered to the airport.",
-  POD_DETAILS_SENT: "Your shipment has been delivered to the airport.",
-  PRE_ALERT_DRAFT: "Your shipment has been delivered to the airport.",
-  PRE_ALERT_SENT: "Your shipment has departed and the destination has been notified.",
-  CANCELLED_RESET: "This shipment was cancelled.",
-  DUPLICATE: "This shipment was cancelled.",
   OPEN: "We've received your shipment request and are getting it set up.",
   QUOTE_SENT: "A quote has been sent and is awaiting approval.",
   SCHEDULED: "Your shipment is booked and scheduled for pickup.",
@@ -104,7 +41,7 @@ const STATUS_BLURBS: Record<ShipmentStatus, string> = {
 };
 
 export function statusLabel(status: ShipmentStatus): string {
-  return CUSTOMER_LABELS[status] ?? SHIPMENT_STATUS_LABELS[status] ?? status;
+  return SHIPMENT_STATUS_LABELS[status] ?? status;
 }
 
 export function statusBlurb(status: ShipmentStatus): string {
@@ -117,7 +54,7 @@ export function isTerminalStatus(status: ShipmentStatus): boolean {
 
 /** True when the shipment ended in a way that shouldn't render as a green success state. */
 export function isFailedStatus(status: ShipmentStatus): boolean {
-  return status === "CANCELLED" || status === "CANCELLED_RESET" || status === "DUPLICATE";
+  return status === "CANCELLED";
 }
 
 interface RecordTrackingEventInput {

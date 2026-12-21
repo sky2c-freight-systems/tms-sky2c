@@ -1,6 +1,5 @@
-import { NextResponse, after } from "next/server";
+import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
-import { autoGeneratePickupBol } from "@/lib/pickupBol";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { findOrCreateClient } from "@/lib/clientService";
@@ -29,7 +28,6 @@ import { autoCreateInvoiceForShipment, syncInvoiceAmountToShipment } from "@/lib
 import { mapZohoStatusToShipmentStatus } from "@/lib/zohoStatusMap";
 import { recordStatusChange } from "@/lib/tracking";
 import { zohoCfToSectionData } from "@/lib/shipmentZohoSections";
-import { asZohoFields, zohoCfToLayoutFields } from "@/lib/shipmentLayoutFields";
 
 /**
  * Zoho Desk "Ticket_Update" webhook. Same body shape as ticket-created plus a
@@ -180,7 +178,10 @@ export async function POST(request: Request) {
 
     const draft = buildTruncatedDraft(payload);
 
+    const originChanged = currentFields.origin !== prevFields.origin;
+    const destinationChanged = currentFields.destination !== prevFields.destination;
     const accountNameChanged = currentFields.accountName !== prevFields.accountName;
+    const shouldReResolveParties = originChanged || destinationChanged || accountNameChanged;
 
     const updateData: Prisma.DomesticWarehouseShipmentUpdateInput = {
       origin: draft.origin,
@@ -194,9 +195,6 @@ export async function POST(request: Request) {
       shipAt: draft.shipAt ?? undefined,
       // Dispatch / Pickup section fields (src/lib/shipmentZohoSections.ts).
       ...zohoCfToSectionData(resolveCustomFields(payload)),
-      // Remaining layout fields (src/lib/shipmentLayoutFields.ts), merged so a field the
-      // payload doesn't carry keeps its stored value.
-      zohoFields: { ...asZohoFields(shipment.zohoFields), ...zohoCfToLayoutFields(resolveCustomFields(payload)) },
     };
 
     // Zoho ticket status -> shipment status, one leg of the two-way sync (the other
@@ -229,34 +227,30 @@ export async function POST(request: Request) {
       updateData.carrierId = carrier.id;
     }
 
-    // Shipper (Pickup Location) and Consignee (Destination Address) are re-resolved on every
-    // update, so a shipment whose parties were set the old way (from the port codes) is
-    // corrected by its next ticket update. The account only when its name changed.
-    const [account, shipper, consignee] = await Promise.all([
-      accountNameChanged && draft.accountName
-        ? findOrCreateClient({
-            name: draft.accountName,
-            role: "ACCOUNT",
-            emailAddress: draft.contactEmail,
-            telephone: draft.contactPhone,
-          })
-        : Promise.resolve(null),
-      draft.shipperName ? findOrCreateClient({ name: draft.shipperName, role: "SHIPPER" }) : Promise.resolve(null),
-      draft.consigneeName ? findOrCreateClient({ name: draft.consigneeName, role: "CONSIGNEE" }) : Promise.resolve(null),
-    ]);
-    // A child keeps the parent's account — its own contact is a department mailbox.
-    if (account && !isChild) updateData.accountId = account.id;
-    // Zoho is the source of truth: an empty Pickup Location / Destination Address clears the
-    // party rather than keeping one set the old way from a port code.
-    updateData.shipperId = shipper?.id ?? null;
-    updateData.consigneeId = consignee?.id ?? null;
+    if (shouldReResolveParties) {
+      const [account, shipper, consignee] = await Promise.all([
+        draft.accountName
+          ? findOrCreateClient({
+              name: draft.accountName,
+              role: "ACCOUNT",
+              emailAddress: draft.contactEmail,
+              telephone: draft.contactPhone,
+            })
+          : Promise.resolve(null),
+        draft.shipperName ? findOrCreateClient({ name: draft.shipperName, role: "SHIPPER" }) : Promise.resolve(null),
+        draft.consigneeName
+          ? findOrCreateClient({ name: draft.consigneeName, role: "CONSIGNEE" })
+          : Promise.resolve(null),
+      ]);
+      if (account) updateData.accountId = account.id;
+      if (shipper) updateData.shipperId = shipper.id;
+      if (consignee) updateData.consigneeId = consignee.id;
+    }
 
     const updatedShipment = await prisma.domesticWarehouseShipment.update({
       where: { fileNumber: syncRow.fileNumber },
       data: updateData,
     });
-    // Refresh the Pickup BOL when the auto-generate setting is on (after the response).
-    after(() => autoGeneratePickupBol(updatedShipment.id));
 
     // `shipment` was read before this update, so its status is the pre-update value —
     // exactly what recordStatusChange needs to tell a real transition from a no-op

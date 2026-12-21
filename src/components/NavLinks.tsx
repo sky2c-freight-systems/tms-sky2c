@@ -12,8 +12,6 @@ const LINKS = [
   { href: "/lookups", label: "Lookups" },
   { href: "/quickbooks", label: "QuickBooks" },
   { href: "/zoho-sync", label: "Zoho Sync" },
-  { href: "/aes-audit", label: "AES Audit" },
-  { href: "/aes-test", label: "AES Tests" },
   { href: "/freight-desk", label: "Freight Desk" },
 ];
 
