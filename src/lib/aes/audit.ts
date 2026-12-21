@@ -3,28 +3,20 @@ import type { AesAuditEventType, AesSubmissionKind, AesSubmissionOutcome, Prisma
 import { prisma } from "@/lib/prisma";
 import { ITN_PATTERN } from "@/lib/aes/codes";
 import { escapeRegex } from "@/lib/mongoText";
+import { syncFilingFromReturn, type FilingReturnDb } from "@/lib/aes/filingReturn";
 
-// AES audit log. Only place that touches AesSubmission / AesAuditEvent.
-// Append-only. Every write is also logged as "[aes-audit] ..." in case the DB write fails.
-
-// Max CBP returns saved per filing.
 export const MAX_RETURNS_PER_SUBMISSION = 5;
-// 22-char random id.
 export const NONCE_PATTERN = /^[A-Za-z0-9_-]{22}$/;
-// After this, a pending filing shows "no return from CBP".
 export const NO_RETURN_AFTER_MS = 24 * 60 * 60 * 1000;
 
-// Left out of the change check (they differ on every send).
 const VOLATILE_FIELDS = new Set(["wl_success_url", "wl_nosed_url", "URL", "FAC"]);
 
-// Only what we use from Prisma (easy to fake in tests).
-export type AuditDb = Pick<PrismaClient, "aesSubmission" | "aesAuditEvent" | "$transaction">;
+export type AuditDb = Pick<PrismaClient, "aesSubmission" | "aesAuditEvent" | "$transaction"> & Partial<FilingReturnDb>;
 
 export function newNonce(): string {
   return randomBytes(16).toString("base64url");
 }
 
-// JSON with sorted keys, so the hash is stable.
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(sortKeys(value));
 }
@@ -45,14 +37,11 @@ export function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-// Hash used to spot a shipment that changed after the page loaded.
 export function fieldsHash(fields: Record<string, string>): string {
   const stable: Record<string, string> = {};
   for (const [k, v] of Object.entries(fields)) if (!VOLATILE_FIELDS.has(k)) stable[k] = v;
   return sha256(canonicalJson(stable));
 }
-
-// ---- Request metadata ----
 
 export interface RequestMeta {
   ip: string | null;
@@ -60,7 +49,6 @@ export interface RequestMeta {
   refererHost: string | null;
 }
 
-// IP, browser and referer from headers. For info only.
 export function requestMeta(headers: Headers): RequestMeta {
   const forwarded = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   const ip = (forwarded || headers.get("x-real-ip") || "").slice(0, 64) || null;
@@ -85,8 +73,6 @@ function mirror(event: Record<string, unknown>): void {
   console.info(`[aes-audit] ${JSON.stringify(event)}`);
 }
 
-// ---- Writers ----
-
 export interface BlockedInput {
   type: Extract<AesAuditEventType, "HANDOFF_BLOCKED" | "HANDOFF_STALE">;
   shipmentId: string | null;
@@ -98,7 +84,6 @@ export interface BlockedInput {
   detail: Prisma.InputJsonValue;
 }
 
-// Blocked send. Never throws.
 export async function recordBlocked(input: BlockedInput, db: AuditDb = prisma): Promise<void> {
   mirror({ type: input.type, fileNumber: input.fileNumber, environment: input.environment, userId: input.actor.userId, summary: input.summary });
   try {
@@ -123,7 +108,6 @@ export async function recordBlocked(input: BlockedInput, db: AuditDb = prisma): 
   }
 }
 
-// AES details saved. Never throws.
 export async function recordDetailsSaved(
   input: { shipmentId: string; fileNumber: string; environment: string; actor: AuditActor; meta: RequestMeta; changed: string[] },
   db: AuditDb = prisma
@@ -152,6 +136,34 @@ export async function recordDetailsSaved(
   }
 }
 
+export async function recordFilingMarkedExempt(
+  input: { shipmentId: string; fileNumber: string; environment: string; actor: AuditActor; meta: RequestMeta; exemption: string; totalValueUsd: number },
+  db: AuditDb = prisma
+): Promise<void> {
+  const summary = `Recorded as not needing an AES filing (${input.exemption}, $${input.totalValueUsd.toLocaleString("en-US")}) by ${input.actor.name || input.actor.email}`;
+  mirror({ type: "MARKED_EXEMPT", fileNumber: input.fileNumber, userId: input.actor.userId, exemption: input.exemption });
+  try {
+    await db.aesAuditEvent.create({
+      data: {
+        type: "MARKED_EXEMPT",
+        shipmentId: input.shipmentId,
+        fileNumber: input.fileNumber,
+        environment: input.environment,
+        actorType: "USER",
+        userId: input.actor.userId,
+        userEmail: input.actor.email,
+        userName: input.actor.name,
+        summary,
+        detail: { exemption: input.exemption, totalValueUsd: input.totalValueUsd },
+        ip: input.meta.ip,
+        userAgent: input.meta.userAgent,
+      },
+    });
+  } catch (err) {
+    console.error("[aes-audit] failed to record not-needed filing", input.fileNumber, err);
+  }
+}
+
 export interface HandoffInput {
   nonce: string;
   kind: AesSubmissionKind;
@@ -171,7 +183,6 @@ export interface HandoffInput {
   detail: Prisma.InputJsonValue;
 }
 
-// Records a send. Throws on failure, so nothing goes to CBP without a record.
 export async function createHandoff(input: HandoffInput, db: AuditDb = prisma): Promise<{ submissionId: string }> {
   const submission = await db.$transaction(async (tx) => {
     const sub = await tx.aesSubmission.create({
@@ -230,11 +241,8 @@ export interface ReturnInput {
 }
 
 export interface ReturnResult {
-  // Return matches a filing we sent.
   matched: boolean;
-  // First return for that filing.
   first: boolean;
-  // Too many returns, not saved.
   capped: boolean;
   submissionId: string | null;
 }
@@ -245,7 +253,6 @@ function paramValue(params: Array<[string, string]>, name: string): string | und
 
 const OUTCOME_TO_STORED: Record<ReturnOutcome, AesSubmissionOutcome> = { success: "SUCCESS", failure: "FAILURE", status: "STATUS" };
 
-// CBP return (public route). Saved only if it matches a filing we sent. Never throws.
 export async function recordReturn(input: ReturnInput, db: AuditDb = prisma): Promise<ReturnResult> {
   const none: ReturnResult = { matched: false, first: false, capped: false, submissionId: null };
   const ipHash = input.meta.ip ? sha256(input.meta.ip).slice(0, 12) : null;
@@ -275,7 +282,6 @@ export async function recordReturn(input: ReturnInput, db: AuditDb = prisma): Pr
 
     const returnedSrn = paramValue(input.params, "SRN")?.trim();
     const itnRaw = paramValue(input.params, "ITN")?.trim().toUpperCase();
-    // CBP status text (max 200 chars).
     const sta = paramValue(input.params, "STA")?.trim().slice(0, 200);
     const itnFormatOk = !!itnRaw && ITN_PATTERN.test(itnRaw);
     const checks = {
@@ -321,14 +327,27 @@ export async function recordReturn(input: ReturnInput, db: AuditDb = prisma): Pr
       },
     });
     mirror({ type, submissionId: sub.id, fileNumber: sub.fileNumber, outcome: input.outcome, checks });
+    if (first && db.aesFiling && db.aesFilingVersion) {
+      try {
+        await syncFilingFromReturn({ aesFiling: db.aesFiling, aesFilingVersion: db.aesFilingVersion }, {
+          submissionId: sub.id,
+          shipmentId: sub.shipmentId,
+          kind: sub.kind,
+          outcome: OUTCOME_TO_STORED[input.outcome] as "SUCCESS" | "FAILURE" | "STATUS",
+          itn: itnFormatOk ? (itnRaw as string) : null,
+          sta: sta ?? null,
+          returnedAt: now,
+        });
+      } catch (err) {
+        console.error("[aes-filing] could not update the AES filing record from the CBP return", sub.fileNumber, err);
+      }
+    }
     return { matched: true, first, capped: false, submissionId: sub.id };
   } catch (err) {
     console.error("[aes-audit] failed to record CBP return", input.fileNumber, err);
     return none;
   }
 }
-
-// ---- Readers (staff pages only) ----
 
 export interface SubmissionView {
   id: string;
@@ -349,7 +368,6 @@ export interface SubmissionView {
   returnedAt: string | null;
   returnCount: number;
   createdAt: string;
-  // Pending for over 24 hours.
   noReturn: boolean;
 }
 
@@ -419,7 +437,6 @@ export function toEventView(row: EventRow): EventView {
   };
 }
 
-// Audit history for one shipment, newest first. Throws on DB error.
 export async function getShipmentAudit(
   fileNumber: string,
   db: Pick<PrismaClient, "aesSubmission" | "aesAuditEvent"> = prisma,
@@ -451,11 +468,9 @@ export interface AuditFilters {
   environment?: string;
   userEmail?: string;
   from?: Date;
-  // Up to, not including.
   to?: Date;
 }
 
-// Reads the filters from the URL; ignores bad values.
 export function parseAuditFilters(query: Record<string, string | string[] | undefined>): AuditFilters {
   const str = (k: string) => {
     const v = query[k];
@@ -479,7 +494,7 @@ export function parseAuditFilters(query: Record<string, string | string[] | unde
   const from = day("from");
   if (from) filters.from = from;
   const to = day("to");
-  if (to) filters.to = new Date(to.getTime() + 24 * 60 * 60 * 1000); // include the whole end day
+  if (to) filters.to = new Date(to.getTime() + 24 * 60 * 60 * 1000);
   return filters;
 }
 
@@ -488,7 +503,6 @@ function whereFor(filters: AuditFilters): Prisma.AesAuditEventWhereInput {
   if (filters.fileNumber) where.fileNumber = filters.fileNumber;
   if (filters.type) where.type = filters.type;
   if (filters.environment) where.environment = filters.environment;
-  // Escape it: Mongo treats this as a regex.
   if (filters.userEmail) where.userEmail = { equals: escapeRegex(filters.userEmail), mode: "insensitive" };
   if (filters.from || filters.to) where.createdAt = { ...(filters.from ? { gte: filters.from } : {}), ...(filters.to ? { lt: filters.to } : {}) };
   return where;
@@ -519,7 +533,6 @@ export async function listAuditEventsForCsv(
   return rows.map(toEventView);
 }
 
-// The filing a CBP return belongs to, if it is for this shipment.
 export async function findSubmissionByNonce(
   fileNumber: string,
   nonce: string,
@@ -532,9 +545,6 @@ export async function findSubmissionByNonce(
   return toSubmissionView(row, now);
 }
 
-// ---- CSV ----
-
-// Quotes a CSV cell and blocks Excel formulas.
 export function csvCell(value: unknown): string {
   let s = value === null || value === undefined ? "" : String(value);
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;

@@ -925,3 +925,85 @@ model LegacyImportRow {
   @@index([batchId])
   @@index([legacyShipmentId])
 }
+
+enum AesFilingStatus {
+  DRAFT
+  NOT_REQUIRED
+  SENT
+  ACCEPTED
+  REJECTED
+  OTHER
+}
+
+enum AesFilingEvent {
+  SAVED
+  SENT
+  NOT_REQUIRED
+  RESET
+}
+
+model AesFiling {
+  id               String          @id @default(auto()) @map("_id") @db.ObjectId
+  shipmentId       String          @unique @db.ObjectId
+  fileNumber       String
+  srn              String
+  environment      String
+  status           AesFilingStatus @default(DRAFT)
+  values           Json
+  tmsValues        Json
+  edits            Json
+  editedCount      Int             @default(0)
+  tmsHash          String
+  fieldsHash       String
+  lineCount        Int
+  totalValueUsd    Int
+  filingRequired   Boolean
+  exemption        String?
+  requirement      Json
+  lastAction       String?
+  lastSubmissionId String?         @db.ObjectId
+  lastSentAt       DateTime?
+  sendCount        Int             @default(0)
+  itn              String?
+  sta              String?
+  returnedAt       DateTime?
+  updatedBy        String?         @db.ObjectId
+  updatedByName    String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([fileNumber])
+  @@index([status, updatedAt])
+  @@index([itn])
+}
+
+model AesFilingVersion {
+  id             String         @id @default(auto()) @map("_id") @db.ObjectId
+  filingId       String         @db.ObjectId
+  shipmentId     String         @db.ObjectId
+  fileNumber     String
+  event          AesFilingEvent
+  action         String?
+  environment    String
+  values         Json
+  tmsValues      Json
+  edits          Json
+  editedCount    Int
+  filingRequired Boolean
+  exemption      String?
+  totalValueUsd  Int
+  submissionId   String?        @db.ObjectId
+  payloadHash    String?
+  testValues     Json?
+  itn            String?
+  sta            String?
+  outcome        String?
+  returnedAt     DateTime?
+  userId         String?        @db.ObjectId
+  userName       String
+  createdAt      DateTime       @default(now())
+
+  @@index([filingId, createdAt])
+  @@index([fileNumber, createdAt])
+  @@index([submissionId])
+}

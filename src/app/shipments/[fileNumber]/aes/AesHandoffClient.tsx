@@ -1,13 +1,17 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AES_HELP_DESK, AES_USER_GUIDE, type AesEnvironment } from "@/lib/aes/config";
 import { ITN_PATTERN } from "@/lib/aes/codes";
 import type { MappingRow, MappingStatus } from "@/lib/aes/weblinkFields";
 import type { SubmissionView } from "@/lib/aes/audit";
 import type { AesStatusSummary } from "@/lib/aes/aesStatus";
+import type { FilingCardModel } from "@/lib/aes/filingCard";
+import type { FilingView } from "@/lib/aes/aesFiling";
+import { requirementSummary, type FilingRequirement } from "@/lib/aes/filingRequirement";
 import AesStatusCard from "./AesStatusCard";
+import AesFilingCard, { type FilingSaveOutcome } from "./AesFilingCard";
 
 interface Props {
   fileNumber: string;
@@ -32,6 +36,10 @@ interface Props {
   statusSummary: AesStatusSummary | null;
   filerId: string;
   testFill?: boolean;
+  filingCard?: FilingCardModel | null;
+  editedCount?: number;
+  requirement?: FilingRequirement | null;
+  filing?: FilingView | null;
 }
 
 interface HandoffOk {
@@ -73,6 +81,8 @@ const STATUS_STYLE: Record<MappingStatus, { label: string; className: string }> 
   "not-in-tms": { label: "Fill in AESDirect", className: "bg-zinc-200 text-zinc-700" },
 };
 
+const EDITED_STYLE = { label: "Edited on AES page", className: "bg-violet-100 text-violet-800" };
+
 const RETURN_TITLE = {
   success: "You're back from AESDirect",
   failure: "AESDirect sent you back without a filing",
@@ -96,6 +106,8 @@ export default function AesHandoffClient(props: Props) {
     fields, rows, advisories, counts, lineCount, returnOutcome, returnParams, verifiedReturn, statusSummary, filerId,
   } = props;
   const testFill = props.testFill === true && environment === "cert";
+  const { filingCard = null, editedCount = 0, requirement = null, filing = null } = props;
+  const notNeeded = !testFill && !!requirement && requirement.decided && !requirement.required;
   const router = useRouter();
 
   const itn = param(returnParams, "ITN");
@@ -111,6 +123,12 @@ export default function AesHandoffClient(props: Props) {
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [inquiryError, setInquiryError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const saveCardRef = useRef<(() => Promise<FilingSaveOutcome>) | null>(null);
+  const [cardDirty, setCardDirty] = useState(0);
+  const onCardDirty = useCallback((n: number) => setCardDirty(n), []);
+  const [fileAnyway, setFileAnyway] = useState(false);
+  const [exemptBusy, setExemptBusy] = useState(false);
+  const [exemptError, setExemptError] = useState<string | null>(null);
 
   const isCert = environment === "cert";
   const portalHost = (() => { try { return new URL(portalUrl).host; } catch { return portalUrl; } })();
@@ -131,14 +149,15 @@ export default function AesHandoffClient(props: Props) {
     return w;
   }, [action, itnValid, lineCount]);
 
-  function openConfirm() {
+  function openConfirm(anyway = false) {
     if (!canFile) return;
+    setFileAnyway(anyway);
     setProdAck(false);
     setDialogError(null);
     dialogRef.current?.showModal();
   }
 
-  async function runHandoff(kind: "FILING" | "INQUIRY"): Promise<string | null> {
+  async function runHandoff(kind: "FILING" | "INQUIRY", hash: string = fieldsHash): Promise<string | null> {
     const windowName = `aes-${kind.toLowerCase()}-${Date.now()}`;
     const win = window.open("", windowName);
     if (!win) return POPUP_BLOCKED;
@@ -155,7 +174,7 @@ export default function AesHandoffClient(props: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           kind === "FILING"
-            ? { fileNumber, kind, action, expectedHash: fieldsHash, prodAcknowledged: !isCert && prodAck, ...(testFill ? { testFill: true } : {}) }
+            ? { fileNumber, kind, action, expectedHash: hash, prodAcknowledged: !isCert && prodAck, ...(testFill ? { testFill: true } : {}), ...(fileAnyway ? { fileAnyway: true } : {}) }
             : { fileNumber, kind, prodAcknowledged: !isCert }
         ),
       });
@@ -176,7 +195,17 @@ export default function AesHandoffClient(props: Props) {
     if (!canFile || busy || (!isCert && !prodAck)) return;
     setBusy("FILING");
     setDialogError(null);
-    const error = await runHandoff("FILING");
+    let hash = fieldsHash;
+    if (cardDirty > 0 && saveCardRef.current) {
+      const saved = await saveCardRef.current();
+      if (!saved.ok || !saved.fieldsHash) {
+        setBusy(null);
+        setDialogError(saved.error ?? "Couldn't save your changes, so nothing was sent to CBP.");
+        return;
+      }
+      hash = saved.fieldsHash;
+    }
+    const error = await runHandoff("FILING", hash);
     setBusy(null);
     if (error) {
       setDialogError(error);
@@ -196,6 +225,26 @@ export default function AesHandoffClient(props: Props) {
         : busy === "FILING"
           ? "Please wait, a filing is being sent."
           : null;
+
+  async function recordNotNeeded() {
+    if (exemptBusy) return;
+    setExemptBusy(true);
+    setExemptError(null);
+    try {
+      const res = await fetch("/api/aes/filing/not-required", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileNumber, expectedHash: fieldsHash }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) setExemptError(data?.error ?? "Couldn't record this. Please try again in a moment.");
+      else router.refresh();
+    } catch {
+      setExemptError("Couldn't reach TMS. Check your connection and try again.");
+    } finally {
+      setExemptBusy(false);
+    }
+  }
 
   async function checkStatus() {
     if (!canFile || !inquiry || busy) return;
@@ -302,6 +351,40 @@ export default function AesHandoffClient(props: Props) {
         </ul>
       </div>
 
+      {filingCard && (
+        <AesFilingCard
+          key={`${filingCard.updatedAt ?? "none"}-${filingCard.fieldsHash}`}
+          fileNumber={fileNumber}
+          model={filingCard}
+          disabled={busy === "FILING"}
+          onDirtyChange={onCardDirty}
+          saveRef={saveCardRef}
+        />
+      )}
+
+      {notNeeded && requirement && (
+        <div data-testid="aes-not-needed" className="space-y-2 rounded border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-900">
+          <p className="font-medium">{requirementSummary(requirement)}</p>
+          {filing?.status === "NOT_REQUIRED" ? (
+            <p>Recorded as not needed{filing.updatedByName ? ` by ${filing.updatedByName}` : ""} on {formatUtc(filing.updatedAt)}.</p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={recordNotNeeded}
+                disabled={exemptBusy || cardDirty > 0}
+                title={cardDirty > 0 ? "Save or discard your changes first" : undefined}
+                className="rounded bg-green-700 px-3 py-1.5 font-medium text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {exemptBusy ? "Recording…" : "Record as not needed"}
+              </button>
+              {cardDirty > 0 && <span className="text-xs">Save or discard your changes first.</span>}
+            </div>
+          )}
+          {exemptError && <p role="alert" className="text-red-700">{exemptError}</p>}
+        </div>
+      )}
+
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2 text-xs">
           {(Object.keys(STATUS_STYLE) as MappingStatus[]).map((s) => (
@@ -309,6 +392,7 @@ export default function AesHandoffClient(props: Props) {
               {STATUS_STYLE[s].label}: {counts[s]}
             </span>
           ))}
+          {editedCount > 0 && <span className={`rounded px-2 py-1 ${EDITED_STYLE.className}`}>Edited on AES page: {editedCount}</span>}
           <span className="rounded bg-zinc-100 px-2 py-1 text-zinc-700">Goods lines: {lineCount}</span>
         </div>
 
@@ -326,15 +410,27 @@ export default function AesHandoffClient(props: Props) {
           </fieldset>
 
           <div>
-            <button
-              type="button"
-              disabled={!canFile}
-              onClick={openConfirm}
-              title={configError ? "AES filing isn't set up correctly" : enabled ? undefined : "AES filing is turned off"}
-              className="rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Open in AESDirect {isCert ? "(test)" : "(LIVE)"} — {action === "A" ? "Add" : "Replace"}
-            </button>
+            {notNeeded ? (
+              <button
+                type="button"
+                disabled={!canFile}
+                onClick={() => openConfirm(true)}
+                title={configError ? "AES filing isn't set up correctly" : enabled ? "No filing is needed; this sends it anyway" : "AES filing is turned off"}
+                className="rounded border border-zinc-400 bg-white px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Open in AESDirect anyway {isCert ? "(test)" : "(LIVE)"} — {action === "A" ? "Add" : "Replace"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!canFile}
+                onClick={() => openConfirm()}
+                title={configError ? "AES filing isn't set up correctly" : enabled ? undefined : "AES filing is turned off"}
+                className="rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Open in AESDirect {isCert ? "(test)" : "(LIVE)"} — {action === "A" ? "Add" : "Replace"}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -371,6 +467,14 @@ export default function AesHandoffClient(props: Props) {
             <dt className="text-zinc-500">Required items missing</dt>
             <dd>{missingRequired.length === 0 ? <span className="text-green-700">None, ready to submit</span> : missingRequired.length}{counts.warning > 0 ? `, ${counts.warning} to check` : ""}</dd>
           </dl>
+
+          {(cardDirty > 0 || fileAnyway || editedCount > 0) && (
+            <ul className="list-disc space-y-1 rounded bg-violet-50 px-6 py-2 text-violet-900">
+              {cardDirty > 0 && <li>Your {cardDirty} unsaved change{cardDirty === 1 ? "" : "s"} on the AES filing details card {cardDirty === 1 ? "is" : "are"} saved first.</li>}
+              {editedCount > 0 && <li>{editedCount} value{editedCount === 1 ? " was" : "s were"} changed on this page and {editedCount === 1 ? "is" : "are"} sent instead of the TMS value.</li>}
+              {fileAnyway && <li>No filing is needed for this shipment ($2,500 or less per Schedule B number). This sends it anyway.</li>}
+            </ul>
+          )}
 
           {(confirmWarnings.length > 0 || advisories.length > 0) && (
             <ul className="list-disc space-y-1 rounded bg-amber-50 px-6 py-2 text-amber-900">
@@ -488,8 +592,8 @@ function GroupRows({ group, rows, action }: { group: string; rows: MappingRow[];
               {r.note && <div className="text-zinc-500">{r.note}</div>}
             </td>
             <td className="px-3 py-1.5">
-              <span className={`whitespace-nowrap rounded px-2 py-0.5 text-xs ${STATUS_STYLE[r.status].className}`}>
-                {STATUS_STYLE[r.status].label}
+              <span className={`whitespace-nowrap rounded px-2 py-0.5 text-xs ${(r.edited && r.value ? EDITED_STYLE : STATUS_STYLE[r.status]).className}`}>
+                {(r.edited && r.value ? EDITED_STYLE : STATUS_STYLE[r.status]).label}
               </span>
             </td>
           </tr>

@@ -3,15 +3,9 @@ import { getSession } from "@/lib/session";
 import { buildAesHandoff, resolveAppBaseUrl } from "@/lib/aes/aesHandoff";
 import { requestMeta } from "@/lib/aes/audit";
 import { processHandoffRequest, type HandoffRequestBody } from "@/lib/aes/handoffRequest";
+import { buildEffectiveHandoff, recordFilingSend } from "@/lib/aes/aesFiling";
 
-/**
- * POST /api/aes/handoff — staff only (protected by middleware like every non-public route).
- * Records the AES hand-off (AesSubmission + audit event) BEFORE the browser contacts CBP and
- * returns the exact fields to post. Body: { fileNumber, kind: "FILING" | "INQUIRY",
- * action?: "A" | "R", expectedHash?, prodAcknowledged? }. See src/lib/aes/handoffRequest.ts.
- */
 export async function POST(request: Request) {
-  // JSON only: a cross-site HTML form can't send it, and cross-origin fetch would need CORS.
   if (!(request.headers.get("content-type") ?? "").includes("application/json")) {
     return NextResponse.json({ error: "Expected application/json." }, { status: 415 });
   }
@@ -31,11 +25,11 @@ export async function POST(request: Request) {
 
   try {
     const result = await processHandoffRequest(body, actor, requestMeta(request.headers), {
-      buildHandoff: (fileNumber, nonce) => buildAesHandoff(fileNumber, { userEmail: session.email, baseUrl, nonce }),
+      buildHandoff: (fileNumber, nonce) => buildEffectiveHandoff(() => buildAesHandoff(fileNumber, { userEmail: session.email, baseUrl, nonce })),
+      recordFilingSend: (handoff, send) => recordFilingSend(handoff, send),
     });
     return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
   } catch (err) {
-    // e.g. the shipment couldn't be loaded. Nothing was recorded, so nothing may be sent.
     console.error("[aes-audit] hand-off request failed", err);
     return NextResponse.json(
       { error: "TMS couldn't get this ready, so nothing was sent to CBP. Please try again in a moment.", reason: "serverError" },
