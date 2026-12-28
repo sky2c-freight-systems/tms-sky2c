@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import BillingClient from "./BillingClient";
+import { pageAccessDenied } from "@/lib/pageAccess";
 
 interface PageProps {
   params: Promise<{ fileNumber: string }>;
@@ -13,6 +14,8 @@ interface PageProps {
  * adjust interactions.
  */
 export default async function ShipmentBillingPage({ params }: PageProps) {
+  const denied = await pageAccessDenied("invoices.view");
+  if (denied) return denied;
   const { fileNumber } = await params;
 
   const shipment = await prisma.domesticWarehouseShipment.findUnique({

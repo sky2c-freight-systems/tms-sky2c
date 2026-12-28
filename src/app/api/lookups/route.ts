@@ -2,14 +2,15 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
+import { logActivity, snapshotChanges } from "@/lib/activity";
 
 /** GET /api/lookups?category=&includeInactive= — list LookupValue rows, optionally scoped to a category. */
 export async function GET(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission(null);
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { searchParams } = new URL(request.url);
@@ -38,9 +39,9 @@ const createLookupSchema = z.object({
 /** POST /api/lookups — create a new LookupValue row. */
 export async function POST(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("lookups.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const body = await request.json().catch(() => null);
@@ -68,6 +69,15 @@ export async function POST(request: Request) {
       sortOrder: data.sortOrder ?? 0,
       isActive: true,
     },
+  });
+
+  await logActivity({
+    module: "lookup",
+    action: "created",
+    recordId: lookup.id,
+    recordLabel: `${lookup.category}: ${lookup.value}`,
+    summary: `Added ${lookup.category} value ${lookup.value}`,
+    changes: snapshotChanges(lookup as unknown as Record<string, unknown>, []),
   });
 
   return NextResponse.json(lookup, { status: 201 });

@@ -32,6 +32,9 @@ import {
   zohoFieldsToFormValues,
   type LayoutFieldFormValues,
 } from "@/lib/shipmentLayoutFields";
+import ContactPickerField from "@/components/ContactPickerField";
+import CommodityLookupField, { type CommodityOption } from "@/components/CommodityLookupField";
+import { buildCargoTable } from "@/lib/cargoTable";
 
 /**
  * Shared field-set for creating/editing a DomesticWarehouseShipment. Used by both
@@ -44,6 +47,8 @@ export interface ShipmentFormValues extends ExtraFieldFormValues {
   domesticType: string;
   status: string;
   accountId: string | null;
+  contactId: string | null;
+  cargoHsCodes: string[];
   shipperId: string | null;
   consigneeId: string | null;
   notifyPartyId: string | null;
@@ -88,6 +93,8 @@ export const EMPTY_SHIPMENT_FORM_VALUES: ShipmentFormValues = {
   domesticType: "",
   status: "SCHEDULED",
   accountId: null,
+  contactId: null,
+  cargoHsCodes: [],
   shipperId: null,
   consigneeId: null,
   notifyPartyId: null,
@@ -147,6 +154,8 @@ export function shipmentToFormValues(record: Record<string, unknown> | null | un
     domesticType: str(record.domesticType),
     status: str(record.status) || "SCHEDULED",
     accountId: idOrNull(record.accountId),
+    contactId: idOrNull(record.contactId),
+    cargoHsCodes: Array.isArray(record.cargoHsCodes) ? record.cargoHsCodes.map((v) => String(v ?? "")) : [],
     shipperId: idOrNull(record.shipperId),
     consigneeId: idOrNull(record.consigneeId),
     notifyPartyId: idOrNull(record.notifyPartyId),
@@ -199,6 +208,8 @@ export function shipmentFormValuesToBody(values: ShipmentFormValues): Record<str
     domesticType: orNull(values.domesticType),
     status: orNull(values.status),
     accountId: values.accountId,
+    contactId: values.contactId,
+    cargoHsCodes: values.cargoHsCodes.map((v) => v.trim()),
     shipperId: values.shipperId,
     consigneeId: values.consigneeId,
     notifyPartyId: values.notifyPartyId,
@@ -643,6 +654,14 @@ export default function ShipmentForm({ mode, fileNumber, initialValues, lockDome
     setValues((prev) => ({ ...prev, [key]: value }));
   }
 
+  function pickCommodity(c: CommodityOption) {
+    setValues((prev) => {
+      if (!c.hsCode) return { ...prev, cargoDescription: c.name };
+      const rows = buildCargoTable({ palletsDimensions: prev.palletsDimensions, grossWeight: null, volumetricWeight: null, chargeableWeight: null }).rows.length;
+      return { ...prev, cargoDescription: c.name, cargoHsCodes: Array.from({ length: Math.max(rows, 1) }, () => c.hsCode as string) };
+    });
+  }
+
   async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!values.domesticType) {
@@ -700,7 +719,16 @@ export default function ShipmentForm({ mode, fileNumber, initialValues, lockDome
       case "incoTerms":
         return <SelectField label={label} value={values.incoTerms} onChange={(v) => set("incoTerms", v)} options={toOptions(INCOTERMS_LABELS)} disabled={saving} />;
       case "cargoDescription":
-        return <TextAreaField label={label} value={values.cargoDescription} onChange={(v) => set("cargoDescription", v)} disabled={saving} />;
+        return (
+          <CommodityLookupField
+            label={label}
+            value={values.cargoDescription}
+            onChange={(v) => set("cargoDescription", v)}
+            onPick={pickCommodity}
+            hsCode={values.cargoHsCodes[0] ?? ""}
+            disabled={saving}
+          />
+        );
       case "shipAt":
         return <DateTimeField label={label} value={values.shipAt} onChange={(v) => set("shipAt", v)} min={minDatetime} disabled={saving} />;
       case "totalCharges":
@@ -766,6 +794,9 @@ export default function ShipmentForm({ mode, fileNumber, initialValues, lockDome
       chargeableWeight={values.chargeableWeight}
       commodity={values.cargoDescription}
       stackable={values.stackableTurnable}
+      hsCodes={values.cargoHsCodes}
+      onHsCodesChange={(codes) => set("cargoHsCodes", codes)}
+      disabled={saving}
     />
   );
 
@@ -800,7 +831,14 @@ export default function ShipmentForm({ mode, fileNumber, initialValues, lockDome
       </Section>
 
       <Section title="Parties">
-        <ClientLookupField label="Account" role="ACCOUNT" value={values.accountId} onChange={(id) => set("accountId", id)} disabled={saving} />
+        <ClientLookupField
+          label="Account"
+          role="ACCOUNT"
+          value={values.accountId}
+          onChange={(id) => setValues((prev) => ({ ...prev, accountId: id, contactId: id === prev.accountId ? prev.contactId : null }))}
+          disabled={saving}
+        />
+        <ContactPickerField accountId={values.accountId} value={values.contactId} onChange={(id) => set("contactId", id)} disabled={saving} />
         <ClientLookupField label="Shipper" role="SHIPPER" value={values.shipperId} onChange={(id) => set("shipperId", id)} disabled={saving} />
         <ClientLookupField label="Consignee" role="CONSIGNEE" value={values.consigneeId} onChange={(id) => set("consigneeId", id)} disabled={saving} />
       </Section>

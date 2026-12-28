@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
+import { diffChanges, logActivity } from "@/lib/activity";
 
 const patchDeliveryOrderSchema = z.object({
   scheduledDate: z.string().nullish(),
@@ -31,9 +32,9 @@ export async function PATCH(
   { params }: { params: Promise<{ fileNumber: string; id: string }> }
 ) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("cargo.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber, id } = await params;
@@ -67,5 +68,14 @@ export async function PATCH(
   }
 
   const deliveryOrder = await prisma.deliveryOrder.update({ where: { id }, data: update });
+  await logActivity({
+    module: "delivery-order",
+    action: "updated",
+    recordType: "shipment",
+    recordId: shipment.id,
+    recordLabel: fileNumber,
+    summary: `Edited a delivery order on shipment ${fileNumber}`,
+    changes: diffChanges(existing as unknown as Record<string, unknown>, update as Record<string, unknown>),
+  });
   return NextResponse.json({ data: deliveryOrder });
 }

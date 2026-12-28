@@ -7,6 +7,7 @@ import { findSubmissionByNonce, getShipmentAudit, type EventView, type Submissio
 import { summarizeAesStatus } from "@/lib/aes/aesStatus";
 import AesHandoffClient from "./AesHandoffClient";
 import AesAuditPanel from "./AesAuditPanel";
+import { pageAccessDenied } from "@/lib/pageAccess";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,8 @@ interface PageProps {
 }
 
 export default async function ShipmentAesPage({ params, searchParams }: PageProps) {
+  const denied = await pageAccessDenied("aes.view");
+  if (denied) return denied;
   const { fileNumber } = await params;
   const query = await searchParams;
   const session = await getSession();

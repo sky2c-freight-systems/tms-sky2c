@@ -3,6 +3,8 @@ import type { BillableStatus, DomesticWarehouseShipment, ShipmentStatus } from "
 import { generateInvoiceNumber } from "@/lib/numbering";
 import { autoSyncInvoiceIfPosted, updateSyncedInvoiceAmount } from "@/lib/qbo";
 import { safeDollarsToCents } from "@/lib/zohoMapping";
+import { logActivity, SYSTEM_ACTOR } from "@/lib/activity";
+import { formatCents } from "@/lib/money";
 
 /**
  * Default charge code for auto-created invoices. "TRK" (Trucking) matches this app's
@@ -215,6 +217,16 @@ export async function autoCreateInvoiceForShipment(
     });
 
     await recomputeShipmentBillableStatus(shipment.id);
+    await logActivity({
+      module: "invoice",
+      action: "auto_created",
+      recordType: "shipment",
+      recordId: invoice.shipmentId,
+      recordLabel: invoice.fileNumber,
+      summary: `Automatically created invoice ${invoice.invoiceNo} (${formatCents(invoice.totalChargeCents)}) for shipment ${invoice.fileNumber}`,
+      detail: { invoiceId: invoice.id, invoiceNo: invoice.invoiceNo, amount: invoice.totalChargeCents / 100, status: invoice.status },
+      actor: SYSTEM_ACTOR,
+    });
 
     const qboSyncError = await autoSyncInvoiceIfPosted(invoice.id, invoice.status);
     if (qboSyncError) {

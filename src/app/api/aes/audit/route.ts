@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { eventsToCsv, listAuditEventsForCsv, parseAuditFilters } from "@/lib/aes/audit";
 
 /**
@@ -9,6 +10,11 @@ import { eventsToCsv, listAuditEventsForCsv, parseAuditFilters } from "@/lib/aes
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  try {
+    await requirePermission("aes.audit");
+  } catch (err) {
+    return accessErrorResponse(err);
+  }
   const url = new URL(request.url);
   const query: Record<string, string> = Object.fromEntries(url.searchParams.entries());
   if (query.format !== "csv") return NextResponse.json({ error: "Only format=csv is supported." }, { status: 400 });

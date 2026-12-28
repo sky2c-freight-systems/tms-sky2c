@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { dollarsToCents } from "@/lib/money";
 import { recomputeShipmentBillableStatus } from "@/lib/billing";
 import { voidInvoiceInQbo } from "@/lib/qbo";
+import { diffChanges, labelClientRefs, logActivity } from "@/lib/activity";
 
 /** Parses an optional date-ish input (string | null | undefined) into a Date | null | undefined. */
 function parseOptionalDate(value: string | null | undefined): Date | null | undefined {
@@ -38,9 +39,9 @@ const updateInvoiceSchema = z.object({
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("invoices.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -96,6 +97,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
 
   const invoice = await prisma.arInvoice.update({ where: { id }, data: update });
+  await logActivity({
+    module: "invoice",
+    action: "updated",
+    recordType: "shipment",
+    recordId: invoice.shipmentId,
+    recordLabel: invoice.fileNumber,
+    summary: `Edited invoice ${invoice.invoiceNo ?? ""} on shipment ${invoice.fileNumber}`.replace(/\s+/g, " "),
+    changes: await labelClientRefs(diffChanges(existing as unknown as Record<string, unknown>, update as Record<string, unknown>)),
+    detail: { invoiceId: invoice.id, invoiceNo: invoice.invoiceNo },
+  });
 
   if (invoice.shipmentId) {
     await recomputeShipmentBillableStatus(invoice.shipmentId);
@@ -110,9 +121,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
  */
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("invoices.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -127,6 +138,15 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   await voidInvoiceInQbo(id);
 
   const invoice = await prisma.arInvoice.update({ where: { id }, data: { status: "DELETED" } });
+  await logActivity({
+    module: "invoice",
+    action: "deleted",
+    recordType: "shipment",
+    recordId: invoice.shipmentId,
+    recordLabel: invoice.fileNumber,
+    summary: `Deleted invoice ${invoice.invoiceNo ?? ""} on shipment ${invoice.fileNumber}`.replace(/\s+/g, " "),
+    detail: { invoiceId: invoice.id, invoiceNo: invoice.invoiceNo, amount: invoice.totalChargeCents / 100, status: invoice.status },
+  });
 
   if (invoice.shipmentId) {
     await recomputeShipmentBillableStatus(invoice.shipmentId);

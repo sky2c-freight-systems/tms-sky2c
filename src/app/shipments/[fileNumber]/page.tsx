@@ -9,6 +9,7 @@ import PickupBolPanel from "@/components/PickupBolPanel";
 import AwbPanel from "@/components/AwbPanel";
 import LegacyDetailsPanel from "@/components/LegacyDetailsPanel";
 import { SHIPMENT_STATUS_LABELS } from "@/lib/enumLabels";
+import RecordHistory from "@/components/RecordHistory";
 
 interface FamilyMember {
   fileNumber: string;
@@ -80,7 +81,10 @@ export default function ShipmentEditPage() {
       <Link href="/shipments" className="mb-2 inline-block text-sm text-blue-600 hover:underline dark:text-blue-400">
         &larr; Back to Shipments
       </Link>
-      <h1 className={`text-xl font-semibold ${parent || children.length ? "mb-2" : "mb-4"}`}>Shipment {fileNumber}</h1>
+      <div className={`flex items-center justify-between gap-3 ${parent || children.length ? "mb-2" : "mb-4"}`}>
+        <h1 className="text-xl font-semibold">Shipment {fileNumber}</h1>
+        <RecordHistory recordType="shipment" recordLabel={fileNumber} title={`History · Shipment ${fileNumber}`} />
+      </div>
       {parent && (
         <p className={`text-sm text-zinc-500 ${children.length ? "mb-2" : "mb-4"}`}>
           Child shipment of{" "}

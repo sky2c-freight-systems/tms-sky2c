@@ -19,6 +19,8 @@ import { mapZohoStatusToShipmentStatus } from "@/lib/zohoStatusMap";
 import { recordTrackingEvent } from "@/lib/tracking";
 import { sendOrderConfirmationEmail } from "@/lib/orderConfirmationEmail";
 import { notifyZohoTicketOfFileGenerated } from "@/lib/zohoOrderNotification";
+import { logActivity, ZOHO_ACTOR } from "@/lib/activity";
+import { ensureCommodity } from "@/lib/commodities";
 
 /**
  * Division/line-of-business constants used both when auto-creating shipments from
@@ -334,6 +336,16 @@ export async function createShipmentForTicket(
       ...zohoCfToSectionData(resolveCustomFields(payload)),
       zohoFields: zohoCfToLayoutFields(resolveCustomFields(payload)),
     },
+  });
+  await ensureCommodity(shipment.cargoDescription, "Zoho Desk");
+  await logActivity({
+    module: "shipment",
+    action: "created",
+    recordId: shipment.id,
+    recordLabel: shipment.fileNumber,
+    summary: `Created shipment ${shipment.fileNumber} from Zoho ticket${parent ? ` (child of ${parent.fileNumber})` : ""}`,
+    detail: { zohoTicketId },
+    actor: ZOHO_ACTOR,
   });
 
   // Seed the timeline with the shipment's opening status so the tracking page has a

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { searchClients, type ClientRole } from "@/lib/clientService";
 
 const ROLE_VALUES: ClientRole[] = [
@@ -22,9 +22,9 @@ function isClientRole(value: string | null): value is ClientRole {
  */
 export async function GET(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission(null);
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { searchParams } = new URL(request.url);

@@ -5,6 +5,7 @@ import { asZohoFields } from "@/lib/shipmentLayoutFields";
 import { awbShipmentUpdate, buildHawbData, formatMasterAwb, normalizeAwbForm, type AwbFormValues, type AwbKind } from "@/lib/pdf/hawbData";
 import { hawb } from "@/lib/pdf/templates/hawb";
 import { renderHtmlToPdf } from "@/lib/pdf/renderToPdf";
+import { logActivity } from "@/lib/activity";
 
 export const HAWB_DOC_TYPE = "hawb";
 export const MAWB_DOC_TYPE = "mawb";
@@ -47,6 +48,17 @@ export async function generateAwb(
   const initial = await baseData(kind, shipment, signedBy);
   const data = form ? normalizeAwbForm(form) : initial;
   const update = form ? awbShipmentUpdate(kind, initial, data) : null;
+  if (update) {
+    for (const [column, label] of [["shipperId", "Shipper (client)"], ["consigneeId", "Consignee (client)"]] as const) {
+      const id = update.columns[column];
+      if (!id) continue;
+      const exists = await prisma.client.count({ where: { id } });
+      if (!exists) {
+        delete update.columns[column];
+        update.saved = update.saved.filter((s) => s !== label);
+      }
+    }
+  }
 
   const pdf = await renderHtmlToPdf(hawb(data, kind));
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
@@ -67,8 +79,21 @@ export async function generateAwb(
     select: { id: true, fileName: true, source: true, createdAt: true },
   });
 
+  const log = (docId: string, saved: string[]) =>
+    logActivity({
+      module: "document",
+      action: "generated",
+      recordType: "shipment",
+      recordId: shipment.id,
+      recordLabel: shipment.fileNumber,
+      summary: `Generated ${kind.toUpperCase()} ${fileName} for shipment ${shipment.fileNumber}${saved.length ? ` and saved ${saved.join(", ")} to the shipment` : ""}`,
+      detail: { documentId: docId, fileName, kind },
+    });
+
   if (!update || update.saved.length === 0) {
-    return { doc: await createDoc, saved: [] as string[] };
+    const doc = await createDoc;
+    await log(doc.id, []);
+    return { doc, saved: [] as string[] };
   }
 
   const zohoFields =
@@ -83,6 +108,7 @@ export async function generateAwb(
       select: { id: true },
     }),
   ]);
+  await log(doc.id, update.saved);
   return { doc, saved: update.saved };
 }
 

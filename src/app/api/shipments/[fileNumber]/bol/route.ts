@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { MissingBolFieldsError, generatePickupBol, getMissingPickupBolFields, isDispatchShipment, listPickupBols } from "@/lib/pickupBol";
 
 interface RouteParams {
@@ -13,9 +13,9 @@ interface RouteParams {
  */
 export async function GET(_request: Request, { params }: RouteParams) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("documents.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
   const { fileNumber } = await params;
   const shipment = await prisma.domesticWarehouseShipment.findUnique({ where: { fileNumber } });
@@ -28,9 +28,9 @@ export async function GET(_request: Request, { params }: RouteParams) {
 export async function POST(_request: Request, { params }: RouteParams) {
   let userId: string | undefined;
   try {
-    userId = (await requireSession()).userId;
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    userId = (await requirePermission("documents.generate")).userId;
+  } catch (err) {
+    return accessErrorResponse(err);
   }
   const { fileNumber } = await params;
   const shipment = await prisma.domesticWarehouseShipment.findUnique({ where: { fileNumber } });

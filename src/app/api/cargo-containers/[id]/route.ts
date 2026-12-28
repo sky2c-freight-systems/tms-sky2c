@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
+import { diffChanges, logActivity, shipmentRef, snapshotChanges } from "@/lib/activity";
 
 const updateContainerSchema = z.object({
   containerNumber: z.string().nullish(),
@@ -20,9 +21,9 @@ const updateContainerSchema = z.object({
 /** PATCH /api/cargo-containers/[id] — partial update of a CargoContainer's fields. */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("cargo.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -60,6 +61,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     data: update,
     include: { items: { orderBy: { id: "asc" } } },
   });
+  const ref = await shipmentRef(existing.shipmentId);
+  await logActivity({
+    module: "cargo",
+    action: "updated",
+    ...ref,
+    summary: `Edited container ${container.containerNumber ?? ""} on shipment ${ref.recordLabel ?? ""}`.replace(/\s+/g, " ").trim(),
+    changes: diffChanges(existing as unknown as Record<string, unknown>, update as Record<string, unknown>),
+  });
 
   return NextResponse.json({ data: container });
 }
@@ -76,9 +85,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
  */
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("cargo.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -91,6 +100,15 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
     prisma.cargoItem.deleteMany({ where: { containerId: id } }),
     prisma.cargoContainer.delete({ where: { id } }),
   ]);
+
+  const ref = await shipmentRef(existing.shipmentId);
+  await logActivity({
+    module: "cargo",
+    action: "deleted",
+    ...ref,
+    summary: `Deleted container ${existing.containerNumber ?? ""} (${deletedItemCount} items) from shipment ${ref.recordLabel ?? ""}`.replace(/\s+/g, " ").trim(),
+    changes: snapshotChanges(existing as unknown as Record<string, unknown>, ["shipmentId"]),
+  });
 
   return NextResponse.json({ data: { id, deletedItemCount } });
 }

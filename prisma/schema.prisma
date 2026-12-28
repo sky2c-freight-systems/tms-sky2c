@@ -35,13 +35,72 @@ datasource db {
 // ---------------------------------------------------------------------------
 
 model User {
-  id           String   @id @default(auto()) @map("_id") @db.ObjectId
-  email        String   @unique
-  passwordHash String
-  displayName  String
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                 String    @id @default(auto()) @map("_id") @db.ObjectId
+  email              String    @unique
+  passwordHash       String
+  displayName        String
+  isActive           Boolean   @default(true)
+  roleId             String?   @db.ObjectId
+  department         String?
+  phone              String?
+  mustChangePassword Boolean   @default(false)
+  failedLoginCount   Int       @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  createdBy          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([roleId])
+}
+
+model Role {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  name        String   @unique
+  description String?
+  permissions String[]
+  fullAccess  Boolean  @default(false)
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model UserAuditEvent {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  at         DateTime @default(now())
+  actorId    String?
+  actorName  String?
+  action     String
+  targetType String
+  targetId   String?
+  targetName String?
+  detail     Json?
+
+  @@index([at])
+  @@index([targetId])
+}
+
+model ActivityLog {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  at          DateTime @default(now())
+  actorType   String
+  actorId     String?
+  actorName   String?
+  actorEmail  String?
+  module      String
+  action      String
+  recordType  String?
+  recordId    String?
+  recordLabel String?
+  summary     String
+  changes     Json?
+  detail      Json?
+  ip          String?
+
+  @@index([at])
+  @@index([module, at])
+  @@index([recordType, recordId, at])
+  @@index([actorId, at])
 }
 
 // ---------------------------------------------------------------------------
@@ -285,6 +344,8 @@ model DomesticWarehouseShipment {
   zohoFields         Json?
 
   accountId     String? @db.ObjectId // Client (role=isCustomer)
+  contactId     String? @db.ObjectId
+  cargoHsCodes  String[]
   shipperId     String? @db.ObjectId // Client (role=isShipper)
   consigneeId   String? @db.ObjectId // Client (role=isConsignee)
   notifyPartyId String? @db.ObjectId // Client (role=isNotify)
@@ -379,6 +440,7 @@ model DomesticWarehouseShipment {
   @@index([carrierId])
   @@index([legacyShipmentId])
   @@index([importBatchId])
+  @@index([createdAt])
 }
 
 /// Source of a tracking event, so the timeline can distinguish an automatic status sync
@@ -721,6 +783,7 @@ model ZohoSync {
 
   @@index([fileNumber])
   @@index([syncStatus])
+  @@index([zohoTicketNumber])
 }
 
 /// One AfterShip tracking (keyed by its normalized tracking number = the shipment's Pro
@@ -924,4 +987,38 @@ model LegacyImportRow {
 
   @@index([batchId])
   @@index([legacyShipmentId])
+}
+
+model ClientContact {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  clientId  String   @db.ObjectId
+  firstName String
+  lastName  String?
+  title     String?
+  email     String?
+  phone     String?
+  mobile    String?
+  notes     String?
+  isPrimary Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  createdBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([clientId, isActive])
+  @@index([email])
+}
+
+model Commodity {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  name        String
+  nameKey     String   @unique
+  hsCode      String?
+  description String?
+  isActive    Boolean  @default(true)
+  createdBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive])
 }

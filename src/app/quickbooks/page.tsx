@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { SyncPanel } from "./SyncPanel";
+import { pageAccessDenied } from "@/lib/pageAccess";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +10,8 @@ export default async function QuickBooksPage({
 }: {
   searchParams: Promise<{ qbo?: string; message?: string; realmId?: string }>;
 }) {
+  const denied = await pageAccessDenied("quickbooks.view");
+  if (denied) return denied;
   const params = await searchParams;
   const [connection, pendingCount] = await Promise.all([
     prisma.qboConnection.findFirst({ orderBy: { updatedAt: "desc" } }),

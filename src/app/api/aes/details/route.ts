@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
 import { getAesConfig } from "@/lib/aes/config";
@@ -11,6 +12,11 @@ const FILE_NUMBER = /^[A-Za-z0-9-]{1,30}$/;
 const MAX_LINE_KEYS = 120;
 
 export async function PUT(request: Request) {
+  try {
+    await requirePermission("aes.file");
+  } catch (err) {
+    return accessErrorResponse(err);
+  }
   if (!(request.headers.get("content-type") ?? "").includes("application/json")) {
     return NextResponse.json({ error: "Expected application/json." }, { status: 415 });
   }

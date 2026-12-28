@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { getAuthorizationUri } from "@/lib/qbo";
 
 export async function GET() {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quickbooks.manage");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   return NextResponse.redirect(getAuthorizationUri(), { status: 302 });

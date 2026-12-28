@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma, ShipmentStatus, DomesticType, IncoTerms, TypeOfService, PaymentMethod } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { dollarsToCents } from "@/lib/money";
 import { autoCreateInvoiceForShipment, syncInvoiceAmountToShipment } from "@/lib/billing";
 import { mapShipmentStatusToZohoStatus } from "@/lib/zohoStatusMap";
@@ -12,6 +12,9 @@ import { extraFieldsToPrismaData, extraFieldsZodShape } from "@/lib/shipmentZoho
 import { sanitizeZohoFields } from "@/lib/shipmentLayoutFields";
 import { isDispatchShipment } from "@/lib/pickupBol";
 import { isAirOpsShipment } from "@/lib/hawb";
+import { diffChanges, labelClientRefs, logActivity } from "@/lib/activity";
+import { contactBelongsTo } from "@/lib/clientContacts";
+import { ensureCommodity } from "@/lib/commodities";
 
 const SHIPMENT_STATUS_VALUES = Object.values(ShipmentStatus) as [ShipmentStatus, ...ShipmentStatus[]];
 const DOMESTIC_TYPE_VALUES = Object.values(DomesticType) as [DomesticType, ...DomesticType[]];
@@ -22,9 +25,9 @@ const PAYMENT_METHOD_VALUES = Object.values(PaymentMethod) as [PaymentMethod, ..
 /** Read-only DomesticWarehouseShipment lookup by fileNumber, for manually verifying Zoho sync results (and reused by the shipment edit form). Real session auth (401 on failure). */
 export async function GET(_request: Request, { params }: { params: Promise<{ fileNumber: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("shipments.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber } = await params;
@@ -60,6 +63,8 @@ const patchShipmentSchema = z.object({
   divisionId: z.number().int().nullish(),
   busLine: z.number().int().nullish(),
   accountId: z.string().nullish(),
+  contactId: z.string().nullish(),
+  cargoHsCodes: z.array(z.string().trim().max(20)).max(200).optional(),
   shipperId: z.string().nullish(),
   consigneeId: z.string().nullish(),
   notifyPartyId: z.string().nullish(),
@@ -112,9 +117,9 @@ function toDateOrNull(value: string | null | undefined): Date | null {
 export async function PATCH(request: Request, { params }: { params: Promise<{ fileNumber: string }> }) {
   let session;
   try {
-    session = await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    session = await requirePermission("shipments.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber } = await params;
@@ -132,6 +137,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fi
   if (data.divisionId !== undefined) update.divisionId = data.divisionId;
   if (data.busLine !== undefined) update.busLine = data.busLine;
   if (data.accountId !== undefined) update.accountId = data.accountId;
+  if (data.cargoHsCodes !== undefined) update.cargoHsCodes = data.cargoHsCodes;
   if (data.shipperId !== undefined) update.shipperId = data.shipperId;
   if (data.consigneeId !== undefined) update.consigneeId = data.consigneeId;
   if (data.notifyPartyId !== undefined) update.notifyPartyId = data.notifyPartyId;
@@ -176,16 +182,33 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fi
 
   // Read the status before the write so the tracking timeline only records genuine
   // transitions — the shipments list re-submits the current status on every edit.
-  const previous =
-    data.status !== undefined
-      ? await prisma.domesticWarehouseShipment.findUnique({
-          where: { fileNumber },
-          select: { status: true },
-        })
-      : null;
+  const previous = await prisma.domesticWarehouseShipment.findUnique({ where: { fileNumber } });
+  const nextAccountId = data.accountId !== undefined ? data.accountId : (previous?.accountId ?? null);
+  if (data.contactId) {
+    if (!(await contactBelongsTo(data.contactId, nextAccountId))) {
+      return NextResponse.json({ error: "The contact must belong to the shipment's Account." }, { status: 400 });
+    }
+    update.contactId = data.contactId;
+  } else if (data.contactId === null) {
+    update.contactId = null;
+  } else if (previous?.contactId && nextAccountId !== previous.accountId) {
+    update.contactId = null;
+  }
 
   try {
     const shipment = await prisma.domesticWarehouseShipment.update({ where: { fileNumber }, data: update });
+    if (data.cargoDescription) await ensureCommodity(shipment.cargoDescription, session.displayName ?? session.email ?? null);
+    const statusChanged = !!previous && previous.status !== shipment.status;
+    await logActivity({
+      module: "shipment",
+      action: statusChanged ? "status_changed" : "updated",
+      recordId: shipment.id,
+      recordLabel: shipment.fileNumber,
+      summary: statusChanged
+        ? `Changed shipment ${shipment.fileNumber} status from ${previous!.status} to ${shipment.status}`
+        : `Edited shipment ${shipment.fileNumber}`,
+      changes: await labelClientRefs(diffChanges(previous as unknown as Record<string, unknown>, update as Record<string, unknown>, ["updatedBy"])),
+    });
 
     if (data.status !== undefined) {
       await recordStatusChange(

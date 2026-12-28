@@ -6,6 +6,8 @@ import { MissingBolFieldsError, generatePickupBol, isDispatchShipment } from "@/
 import { zohoCfToSectionData } from "@/lib/shipmentZohoSections";
 import { asZohoFields, zohoCfToLayoutFields } from "@/lib/shipmentLayoutFields";
 import { isValidWidgetApiKey } from "@/lib/zohoWidgetAuth";
+import { diffChanges, logActivity } from "@/lib/activity";
+import { ensureCommodity } from "@/lib/commodities";
 
 /**
  * POST /api/zoho/bol — the Zoho Desk widget's "Print BOL": saves the ticket's BOL fields
@@ -99,7 +101,9 @@ async function saveFields(shipment: DomesticWarehouseShipment, cf: Record<string
     const carrier = await findOrCreateClient({ name: cf.cf_carrier, role: "CARRIER" });
     data.carrierId = carrier.id;
   }
-  return prisma.domesticWarehouseShipment.update({ where: { id: shipment.id }, data });
+  const updated = await prisma.domesticWarehouseShipment.update({ where: { id: shipment.id }, data });
+  if (cf.cf_commodity_detail !== undefined) await ensureCommodity(updated.cargoDescription, "Zoho Desk");
+  return updated;
 }
 
 export async function POST(request: Request) {
@@ -133,6 +137,15 @@ export async function POST(request: Request) {
     if (!isDispatchShipment(shipment)) return error("BOL generation is only for Dispatch tickets", 400);
 
     const updated = await saveFields(shipment, cf);
+    await logActivity({
+      module: "shipment",
+      action: "updated",
+      recordId: updated.id,
+      recordLabel: updated.fileNumber,
+      summary: `Zoho Desk "Print BOL" saved the BOL fields of shipment ${updated.fileNumber}`,
+      changes: diffChanges(shipment as unknown as Record<string, unknown>, updated as unknown as Record<string, unknown>),
+      actor: { type: "zoho", name: "Zoho Desk widget" },
+    });
 
     let doc: Awaited<ReturnType<typeof generatePickupBol>>;
     try {

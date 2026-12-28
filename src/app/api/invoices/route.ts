@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import type { InvoiceStatus, Prisma } from "@prisma/client";
 import { escapeRegex } from "@/lib/mongoText";
 
@@ -12,9 +12,9 @@ import { escapeRegex } from "@/lib/mongoText";
  */
 export async function GET(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("invoices.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { searchParams } = new URL(request.url);

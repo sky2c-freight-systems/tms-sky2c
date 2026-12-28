@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { ShipmentStatus } from "@prisma/client";
 import { getSession } from "@/lib/session";
 import { getAesConfig } from "@/lib/aes/config";
@@ -11,6 +12,11 @@ export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store" };
 
 export async function GET(request: Request) {
+  try {
+    await requirePermission("aes.file");
+  } catch (err) {
+    return accessErrorResponse(err);
+  }
   const session = await getSession();
   if (!session.userId) return NextResponse.json({ error: "Your session has expired — sign in again." }, { status: 401, headers: NO_STORE });
   if (getAesConfig().environment !== "cert") {

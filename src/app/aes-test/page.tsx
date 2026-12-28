@@ -1,9 +1,12 @@
 import { getAesConfig } from "@/lib/aes/config";
 import AesTestRunClient from "./AesTestRunClient";
+import { pageAccessDenied } from "@/lib/pageAccess";
 
 export const dynamic = "force-dynamic";
 
-export default function AesTestPage() {
+export default async function AesTestPage() {
+  const denied = await pageAccessDenied("aes.file");
+  if (denied) return denied;
   const config = getAesConfig();
   const testEnvironment = config.environment === "cert";
   return (

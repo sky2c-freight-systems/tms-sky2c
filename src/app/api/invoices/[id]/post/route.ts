@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { recomputeShipmentBillableStatus } from "@/lib/billing";
 import { generateInvoiceNumber } from "@/lib/numbering";
 import { autoSyncInvoiceIfPosted } from "@/lib/qbo";
+import { logActivity } from "@/lib/activity";
+import { formatCents } from "@/lib/money";
 
 /**
  * POST /api/invoices/[id]/post — transitions an IN_PROGRESS invoice to POSTED, then
@@ -11,9 +13,9 @@ import { autoSyncInvoiceIfPosted } from "@/lib/qbo";
  */
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("invoices.post");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -34,6 +36,15 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   const invoice = await prisma.arInvoice.update({
     where: { id },
     data: { status: "POSTED", invoiceNo },
+  });
+  await logActivity({
+    module: "invoice",
+    action: "posted",
+    recordType: "shipment",
+    recordId: invoice.shipmentId,
+    recordLabel: invoice.fileNumber,
+    summary: `Posted invoice ${invoice.invoiceNo} (${formatCents(invoice.totalChargeCents)}) on shipment ${invoice.fileNumber}`,
+    detail: { invoiceId: invoice.id, invoiceNo: invoice.invoiceNo, amount: invoice.totalChargeCents / 100, status: invoice.status },
   });
 
   if (invoice.shipmentId) {

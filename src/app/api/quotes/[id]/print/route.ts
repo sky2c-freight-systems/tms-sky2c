@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { getQuoteDocumentData, QuoteNotFoundError } from "@/lib/pdf/quoteDocumentData";
 import { quotePrintTemplate } from "@/lib/pdf/templates/quote";
 import { renderHtmlToPdf } from "@/lib/pdf/renderToPdf";
@@ -17,9 +17,9 @@ interface RouteParams {
  */
 export async function GET(request: Request, { params }: RouteParams) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quotes.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;

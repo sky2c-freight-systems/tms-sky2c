@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { ShipmentNotFoundError } from "@/lib/pdf/documentData";
 import { renderDocumentPdf } from "@/lib/pdf/renderDocument";
 import { docTypeLabel, isDocType } from "@/lib/pdf/documentTypes";
 import { sendMail } from "@/lib/mailer";
+import { logActivity } from "@/lib/activity";
 
 interface RouteParams {
   params: Promise<{ fileNumber: string; docType: string }>;
@@ -22,9 +23,9 @@ const bodySchema = z.object({
  */
 export async function POST(request: Request, { params }: RouteParams) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("documents.email");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber, docType } = await params;
@@ -61,6 +62,15 @@ export async function POST(request: Request, { params }: RouteParams) {
           contentType: "application/pdf",
         },
       ],
+    });
+
+    await logActivity({
+      module: "document",
+      action: "emailed",
+      recordType: "shipment",
+      recordLabel: fileNumber,
+      summary: `Emailed the ${label} for shipment ${fileNumber} to ${recipient}`,
+      detail: { docType, to: recipient },
     });
 
     return NextResponse.json({ sent: true });

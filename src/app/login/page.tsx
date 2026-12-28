@@ -34,7 +34,8 @@ function LoginForm() {
       // absolute or protocol-relative URL ("https://…", "//…", "/\…") would be an open redirect.
       const from = searchParams.get("from") ?? "";
       const destination = from.startsWith("/") && !from.startsWith("//") && !from.startsWith("/\\") ? from : "/";
-      router.push(destination);
+      const result = await res.json().catch(() => null);
+      router.push(result?.mustChangePassword ? "/profile?first=1" : destination);
       router.refresh();
     } catch {
       setError("Something went wrong. Please try again.");

@@ -1,3 +1,4 @@
+import { pageAccessDenied } from "@/lib/pageAccess";
 // Read SKY2C_FREIGHT_DESK_URL per request, not baked in at `next build` time — the Docker
 // build doesn't have the runtime env, so a prerendered page would always show the default.
 export const dynamic = "force-dynamic";
@@ -10,7 +11,9 @@ const FULL_BLEED_CSS = `
 `;
 
 /** Freight Desk Assistant (separate app) embedded full-screen under the TMS nav bar. */
-export default function FreightDeskPage() {
+export default async function FreightDeskPage() {
+  const denied = await pageAccessDenied("freightDesk.view");
+  if (denied) return denied;
   const src = process.env.SKY2C_FREIGHT_DESK_URL || "https://agent.demo.sky2c.com/";
 
   return (

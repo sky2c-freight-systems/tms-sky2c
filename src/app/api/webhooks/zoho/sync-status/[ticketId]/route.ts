@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 
 /** Read-only single ZohoSync row lookup by zohoTicketId. Real session auth (401 on failure). */
 export async function GET(_request: Request, { params }: { params: Promise<{ ticketId: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("zoho.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { ticketId } = await params;

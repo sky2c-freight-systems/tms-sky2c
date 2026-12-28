@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { DomesticType, ShipmentStatus, IncoTerms, TypeOfService, PaymentMethod, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { generateShipmentFileNumber } from "@/lib/numbering";
 import { ZOHO_DIVISION_ID, ZOHO_BUS_LINE } from "@/lib/zohoShipmentSync";
 import { dollarsToCents } from "@/lib/money";
@@ -10,9 +10,12 @@ import { autoCreateInvoiceForShipment, computeShipmentTotalChargesCents } from "
 import { buildZohoTicketUrl } from "@/lib/zohoTicketUrl";
 import { sendOrderConfirmationEmail } from "@/lib/orderConfirmationEmail";
 import { extraFieldsToPrismaData, extraFieldsZodShape } from "@/lib/shipmentZohoSections";
-import { asZohoFields, sanitizeZohoFields } from "@/lib/shipmentLayoutFields";
+import { sanitizeZohoFields } from "@/lib/shipmentLayoutFields";
 import { escapeRegex } from "@/lib/mongoText";
 import { LAYOUT_GROUPS } from "@/lib/zohoLayouts";
+import { labelClientRefs, logActivity, snapshotChanges } from "@/lib/activity";
+import { contactBelongsTo } from "@/lib/clientContacts";
+import { ensureCommodity } from "@/lib/commodities";
 
 const DEPARTMENT_NAME_BY_ID = new Map(LAYOUT_GROUPS.map((g) => [g.zohoDepartmentId, g.department]));
 
@@ -30,18 +33,63 @@ function isShipmentStatus(value: string | null): value is ShipmentStatus {
   return !!value && (SHIPMENT_STATUS_VALUES as string[]).includes(value);
 }
 
-/**
- * GET /api/shipments?status=&domesticType=&department=&q=&page=&pageSize=
- * List for the /shipments table and the "copy from an existing shipment" search on the
- * new-shipment flow. shipperId/consigneeId are plain ObjectId scalars (not Prisma
- * relations — see prisma/schema.prisma header comment), so shipper/consignee display
- * names are resolved here via a single batched Client lookup rather than N+1 queries.
- */
+const LIST_SELECT = {
+  id: true,
+  fileNumber: true,
+  status: true,
+  domesticType: true,
+  origin: true,
+  destination: true,
+  shipAt: true,
+  createdAt: true,
+  parentId: true,
+  zohoLayoutName: true,
+  zohoDepartmentId: true,
+  accountId: true,
+  shipperId: true,
+  consigneeId: true,
+  dryRun: true,
+  totalChargesCents: true,
+} satisfies Prisma.DomesticWarehouseShipmentSelect;
+
+type ListShipment = Prisma.DomesticWarehouseShipmentGetPayload<{ select: typeof LIST_SELECT }>;
+
+async function findTicketFileNumbers(q: string): Promise<string[]> {
+  if (!/^\d{3,}$/.test(q)) return [];
+  const prefix = `^${escapeRegex(q)}`;
+  const rows = (await prisma.zohoSync.findRaw({
+    filter: {
+      $or: [{ zohoTicketNumber: { $regex: prefix } }, { zohoTicketId: { $regex: prefix } }],
+      fileNumber: { $type: "string" },
+    },
+    options: { projection: { fileNumber: 1 }, limit: 200 },
+  })) as unknown as { fileNumber?: string }[];
+  return rows.map((r) => r.fileNumber).filter((f): f is string => !!f);
+}
+
+async function findRefFileNumbers(q: string): Promise<string[]> {
+  const rows = (await prisma.domesticWarehouseShipment.findRaw({
+    filter: { "zohoFields.cf_ref_number": { $regex: escapeRegex(q), $options: "i" } },
+    options: { projection: { fileNumber: 1 }, limit: 500 },
+  })) as unknown as { fileNumber?: string }[];
+  return rows.map((r) => r.fileNumber).filter((f): f is string => !!f);
+}
+
+async function loadZohoListFields(ids: string[]): Promise<Map<string, { ref: string | null; type: string | null }>> {
+  if (!ids.length) return new Map();
+  const rows = (await prisma.domesticWarehouseShipment.findRaw({
+    filter: { _id: { $in: ids.map((id) => ({ $oid: id })) } },
+    options: { projection: { "zohoFields.cf_ref_number": 1, "zohoFields.cf_shipment_type_1": 1 } },
+  })) as unknown as { _id: { $oid: string }; zohoFields?: { cf_ref_number?: unknown; cf_shipment_type_1?: unknown } }[];
+  const text = (v: unknown) => (typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null);
+  return new Map(rows.map((r) => [r._id.$oid, { ref: text(r.zohoFields?.cf_ref_number), type: text(r.zohoFields?.cf_shipment_type_1) }]));
+}
+
 export async function GET(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("shipments.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { searchParams } = new URL(request.url);
@@ -49,7 +97,7 @@ export async function GET(request: Request) {
   const domesticTypeParam = searchParams.get("domesticType");
   const departmentParam = searchParams.get("department");
   const shipmentTypeParam = searchParams.get("shipmentType")?.trim().slice(0, 100) || null;
-  const q = searchParams.get("q")?.trim() || undefined;
+  const q = searchParams.get("q")?.trim().slice(0, 100) || undefined;
   const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
   const pageSize = Math.min(200, Math.max(1, Number(searchParams.get("pageSize") ?? "50") || 50));
 
@@ -61,66 +109,58 @@ export async function GET(request: Request) {
   } else if (departmentParam && DEPARTMENT_NAME_BY_ID.has(departmentParam)) {
     filterWhere.zohoDepartmentId = departmentParam;
   }
-  if (shipmentTypeParam) {
-    const typeFilter =
-      shipmentTypeParam === "NONE"
-        ? { $or: [{ "zohoFields.cf_shipment_type_1": null }, { "zohoFields.cf_shipment_type_1": "" }] }
-        : { "zohoFields.cf_shipment_type_1": shipmentTypeParam };
-    const typeRows = (await prisma.domesticWarehouseShipment.findRaw({
-      filter: { $and: [typeFilter, { $or: [{ parentId: null }, { parentId: { $exists: false } }] }] },
-      options: { projection: { _id: 1 } },
-    })) as unknown as { _id: { $oid: string } }[];
-    filterWhere.id = { in: typeRows.map((r) => r._id.$oid) };
-  }
-  const where: Prisma.DomesticWarehouseShipmentWhereInput = {};
-  if (q) {
-    // ZohoSync links to a shipment only by the fileNumber string (no real relation — see
-    // schema header comment), so a ticket-number/id match has to be resolved as a
-    // separate lookup first, then folded into the same OR as a fileNumber-in-list clause.
-    const matchingSyncRows = await prisma.zohoSync.findMany({
-      where: {
-        fileNumber: { not: null },
+
+  const typeIdsPromise = shipmentTypeParam
+    ? (prisma.domesticWarehouseShipment.findRaw({
+        filter: {
+          $and: [
+            shipmentTypeParam === "NONE"
+              ? { $or: [{ "zohoFields.cf_shipment_type_1": null }, { "zohoFields.cf_shipment_type_1": "" }] }
+              : { "zohoFields.cf_shipment_type_1": shipmentTypeParam },
+            { $or: [{ parentId: null }, { parentId: { $exists: false } }] },
+          ],
+        },
+        options: { projection: { _id: 1 } },
+      }) as unknown as Promise<{ _id: { $oid: string } }[]>)
+    : null;
+
+  const textWhere: Prisma.DomesticWarehouseShipmentWhereInput | null = q
+    ? {
         OR: [
-          { zohoTicketNumber: { contains: escapeRegex(q), mode: "insensitive" } },
-          { zohoTicketId: { contains: escapeRegex(q), mode: "insensitive" } },
+          { fileNumber: { contains: escapeRegex(q), mode: "insensitive" } },
+          { origin: { contains: escapeRegex(q), mode: "insensitive" } },
+          { destination: { contains: escapeRegex(q), mode: "insensitive" } },
         ],
-      },
-      select: { fileNumber: true },
-    });
-    // Ref Number (Zoho cf_ref_number) lives inside the zohoFields JSON, which Prisma can't
-    // filter by path on MongoDB, so it's matched with a raw query and folded in the same way.
-    const matchingRefRows = (await prisma.domesticWarehouseShipment.findRaw({
-      filter: { "zohoFields.cf_ref_number": { $regex: escapeRegex(q), $options: "i" } },
-      options: { projection: { fileNumber: 1 } },
-    })) as unknown as { fileNumber?: string }[];
-    const matchingFileNumbers = [
-      ...matchingSyncRows.map((r) => r.fileNumber as string),
-      ...matchingRefRows.map((r) => r.fileNumber).filter((f): f is string => !!f),
-    ];
+      }
+    : null;
 
-    where.OR = [
-      { fileNumber: { contains: escapeRegex(q), mode: "insensitive" } },
-      { origin: { contains: escapeRegex(q), mode: "insensitive" } },
-      { destination: { contains: escapeRegex(q), mode: "insensitive" } },
-      ...(matchingFileNumbers.length ? [{ fileNumber: { in: matchingFileNumbers } }] : []),
-    ];
+  const [typeRows, ticketFiles, refFiles, matchingChildren] = await Promise.all([
+    typeIdsPromise,
+    q ? findTicketFileNumbers(q) : [],
+    q ? findRefFileNumbers(q) : [],
+    textWhere
+      ? prisma.domesticWarehouseShipment.findMany({
+          where: { AND: [textWhere, { parentId: { not: null } }] },
+          select: { parentId: true },
+          take: 500,
+        })
+      : [],
+  ]);
+  if (typeRows) filterWhere.id = { in: typeRows.map((r) => r._id.$oid) };
+
+  const where: Prisma.DomesticWarehouseShipmentWhereInput = {};
+  if (textWhere) {
+    const extraFiles = [...new Set([...ticketFiles, ...refFiles])];
+    where.OR = [...(textWhere.OR as Prisma.DomesticWarehouseShipmentWhereInput[]), ...(extraFiles.length ? [{ fileNumber: { in: extraFiles } }] : [])];
   }
 
-  // Status/type filters apply to the parent only; a search that matches a child brings in its parent.
   const isTopLevel: Prisma.DomesticWarehouseShipmentWhereInput = {
     OR: [{ parentId: null }, { parentId: { isSet: false } }],
   };
-  let topLevelWhere: Prisma.DomesticWarehouseShipmentWhereInput = { AND: [where, filterWhere, isTopLevel] };
-  if (q) {
-    const matchingChildren = await prisma.domesticWarehouseShipment.findMany({
-      where: { AND: [where, { parentId: { not: null } }] },
-      select: { parentId: true },
-    });
-    const parentIds = [...new Set(matchingChildren.map((c) => c.parentId as string))];
-    if (parentIds.length) {
-      topLevelWhere = { AND: [isTopLevel, filterWhere, { OR: [where, { id: { in: parentIds } }] }] };
-    }
-  }
+  const parentIds = [...new Set(matchingChildren.map((c) => c.parentId as string))];
+  const topLevelWhere: Prisma.DomesticWarehouseShipmentWhereInput = parentIds.length
+    ? { AND: [isTopLevel, filterWhere, { OR: [where, { id: { in: parentIds } }] }] }
+    : { AND: [where, filterWhere, isTopLevel] };
 
   const [parents, total] = await Promise.all([
     prisma.domesticWarehouseShipment.findMany({
@@ -128,13 +168,15 @@ export async function GET(request: Request) {
       orderBy: { createdAt: "desc" },
       skip: (page - 1) * pageSize,
       take: pageSize,
+      select: LIST_SELECT,
     }),
     prisma.domesticWarehouseShipment.count({ where: topLevelWhere }),
   ]);
-  const children = parents.length
+  const children: ListShipment[] = parents.length
     ? await prisma.domesticWarehouseShipment.findMany({
         where: { parentId: { in: parents.map((p) => p.id) } },
         orderBy: { createdAt: "asc" },
+        select: LIST_SELECT,
       })
     : [];
   const items = [...parents, ...children];
@@ -145,35 +187,28 @@ export async function GET(request: Request) {
     if (s.consigneeId) clientIds.add(s.consigneeId);
     if (s.accountId) clientIds.add(s.accountId);
   }
-  const clients = clientIds.size
-    ? await prisma.client.findMany({ where: { id: { in: [...clientIds] } }, select: { id: true, name: true } })
-    : [];
-  const nameById = new Map(clients.map((c) => [c.id, c.name]));
-
   const fileNumbers = items.map((s) => s.fileNumber);
-  const zohoSyncRows = fileNumbers.length
-    ? await prisma.zohoSync.findMany({
-        where: { fileNumber: { in: fileNumbers } },
-        select: { fileNumber: true, zohoTicketNumber: true, zohoTicketId: true },
-      })
-    : [];
-  const zohoTicketByFileNumber = new Map(
-    zohoSyncRows.map((z) => [z.fileNumber, z.zohoTicketNumber || z.zohoTicketId])
-  );
-  // Kept separate from the display label above: the label falls back to the raw ticket id
-  // when there's no ticket number, but the deep link always needs the id specifically.
+  const [clients, zohoSyncRows, invoiceCounts, zohoListFields] = await Promise.all([
+    clientIds.size
+      ? prisma.client.findMany({ where: { id: { in: [...clientIds] } }, select: { id: true, name: true } })
+      : [],
+    fileNumbers.length
+      ? prisma.zohoSync.findMany({
+          where: { fileNumber: { in: fileNumbers } },
+          select: { fileNumber: true, zohoTicketNumber: true, zohoTicketId: true },
+        })
+      : [],
+    fileNumbers.length
+      ? prisma.arInvoice.groupBy({ by: ["fileNumber"], where: { fileNumber: { in: fileNumbers } }, _count: { _all: true } })
+      : [],
+    loadZohoListFields(items.map((s) => s.id)),
+  ]);
+  const nameById = new Map(clients.map((c) => [c.id, c.name]));
+  const zohoTicketByFileNumber = new Map(zohoSyncRows.map((z) => [z.fileNumber, z.zohoTicketNumber || z.zohoTicketId]));
   const zohoTicketIdByFileNumber = new Map(zohoSyncRows.map((z) => [z.fileNumber, z.zohoTicketId]));
-
-  const invoiceCounts = fileNumbers.length
-    ? await prisma.arInvoice.groupBy({
-        by: ["fileNumber"],
-        where: { fileNumber: { in: fileNumbers } },
-        _count: { _all: true },
-      })
-    : [];
   const invoiceCountByFileNumber = new Map(invoiceCounts.map((i) => [i.fileNumber, i._count._all]));
 
-  const toRow = (s: (typeof items)[number]) => ({
+  const toRow = (s: ListShipment) => ({
     ...s,
     shipperName: s.shipperId ? (nameById.get(s.shipperId) ?? null) : null,
     consigneeName: s.consigneeId ? (nameById.get(s.consigneeId) ?? null) : null,
@@ -183,9 +218,8 @@ export async function GET(request: Request) {
     invoiceCount: invoiceCountByFileNumber.get(s.fileNumber) ?? 0,
     departmentName: s.zohoDepartmentId ? (DEPARTMENT_NAME_BY_ID.get(s.zohoDepartmentId) ?? null) : null,
     quoteAmountCents: computeShipmentTotalChargesCents(s.dryRun, s.totalChargesCents),
-    // Zoho "Ref Number" (cf_ref_number), kept in zohoFields — see src/lib/shipmentLayoutFields.ts.
-    refNumber: (asZohoFields(s.zohoFields).cf_ref_number as string | null | undefined) ?? null,
-    shipmentType: (asZohoFields(s.zohoFields).cf_shipment_type_1 as string | null | undefined) || null,
+    refNumber: zohoListFields.get(s.id)?.ref ?? null,
+    shipmentType: zohoListFields.get(s.id)?.type ?? null,
   });
   const data = parents.map((p) => ({
     ...toRow(p),
@@ -202,6 +236,8 @@ const createShipmentSchema = z.object({
   divisionId: z.number().int().nullish(),
   busLine: z.number().int().nullish(),
   accountId: z.string().nullish(),
+  contactId: z.string().nullish(),
+  cargoHsCodes: z.array(z.string().trim().max(20)).max(200).optional(),
   shipperId: z.string().nullish(),
   consigneeId: z.string().nullish(),
   notifyPartyId: z.string().nullish(),
@@ -253,9 +289,9 @@ function toDateOrNull(value: string | null | undefined): Date | null {
 export async function POST(request: Request) {
   let session;
   try {
-    session = await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    session = await requirePermission("shipments.create");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const body = await request.json().catch(() => null);
@@ -293,6 +329,9 @@ export async function POST(request: Request) {
   const divisionId = data.divisionId ?? ZOHO_DIVISION_ID;
   const busLine = data.busLine ?? ZOHO_BUS_LINE;
   // Same series as Zoho-created shipments (101060000, ...), whatever the division/bus line.
+  if (data.contactId && !(await contactBelongsTo(data.contactId, data.accountId))) {
+    return NextResponse.json({ error: "The contact must belong to the shipment's Account." }, { status: 400 });
+  }
   const fileNumber = await generateShipmentFileNumber();
 
   const shipment = await prisma.domesticWarehouseShipment.create({
@@ -304,6 +343,8 @@ export async function POST(request: Request) {
       status: "SCHEDULED",
       domesticType: data.domesticType,
       accountId: data.accountId ?? undefined,
+      contactId: data.contactId ?? undefined,
+      cargoHsCodes: data.cargoHsCodes ?? [],
       shipperId: data.shipperId ?? undefined,
       consigneeId: data.consigneeId ?? undefined,
       notifyPartyId: data.notifyPartyId ?? undefined,
@@ -339,6 +380,16 @@ export async function POST(request: Request) {
       ...(extraData as Partial<Prisma.DomesticWarehouseShipmentCreateInput>),
       createdBy: session.userId,
     },
+  });
+  await ensureCommodity(shipment.cargoDescription, session.displayName ?? session.email ?? null);
+
+  await logActivity({
+    module: "shipment",
+    action: "created",
+    recordId: shipment.id,
+    recordLabel: shipment.fileNumber,
+    summary: `Created shipment ${shipment.fileNumber}`,
+    changes: await labelClientRefs(snapshotChanges(shipment as unknown as Record<string, unknown>, ["fileNumber", "createdBy", "divisionId", "busLine", "username"])),
   });
 
   await autoCreateInvoiceForShipment(shipment);

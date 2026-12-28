@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { ClientRole } from "@/lib/clientService";
 import LoadingOverlay from "@/components/LoadingOverlay";
+import { useCan } from "@/components/AccessProvider";
+import ClientExcelImport from "./ClientExcelImport";
 
 interface ClientRow {
   id: string;
@@ -46,6 +48,11 @@ const ROLE_FIELD: Record<ClientRole, keyof ClientRow> = {
 const PAGE_SIZE_OPTIONS = [50, 100, 150, 200];
 
 export default function ClientsPage() {
+  const canCreate = useCan("clients.create");
+  const canImport = useCan("clients.import");
+  const canExport = useCan("clients.export");
+  const [showImport, setShowImport] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [q, setQ] = useState("");
   const [role, setRole] = useState<ClientRole | null>(null);
   const [page, setPage] = useState(1);
@@ -77,7 +84,11 @@ export default function ClientsPage() {
       cancelled = true;
       clearTimeout(handle);
     };
-  }, [q, role, page, pageSize]);
+  }, [q, role, page, pageSize, reloadKey]);
+
+  const exportParams = new URLSearchParams();
+  if (q) exportParams.set("q", q);
+  if (role) exportParams.set("role", role);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -85,13 +96,46 @@ export default function ClientsPage() {
     <div className="mx-auto max-w-6xl p-6">
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-xl font-semibold">Clients</h1>
-        <Link
-          href="/clients/new"
-          className="rounded bg-brand px-3 py-1.5 text-sm text-white hover:bg-brand-dark dark:bg-zinc-100 dark:text-zinc-900"
-        >
-          + New Client
-        </Link>
+        <div className="flex items-center gap-2">
+          {canExport && (
+            <a
+              href={`/api/clients/export?${exportParams.toString()}`}
+              download
+              className="rounded border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-50 dark:border-zinc-700"
+              title={q || role ? "Export the clients matching the search and filter" : "Export all clients"}
+            >
+              Export Excel
+            </a>
+          )}
+          {canImport && (
+            <>
+              <Link
+                href="/clients/imports"
+                className="rounded border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-50 dark:border-zinc-700"
+              >
+                Import history
+              </Link>
+              <button
+                type="button"
+                onClick={() => setShowImport(true)}
+                className="rounded border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-50 dark:border-zinc-700"
+              >
+                Import Excel
+              </button>
+            </>
+          )}
+          {canCreate && (
+            <Link
+              href="/clients/new"
+              className="rounded bg-brand px-3 py-1.5 text-sm text-white hover:bg-brand-dark dark:bg-zinc-100 dark:text-zinc-900"
+            >
+              + New Client
+            </Link>
+          )}
+        </div>
       </div>
+
+      {showImport && <ClientExcelImport onClose={() => setShowImport(false)} onImported={() => setReloadKey((k) => k + 1)} />}
 
       <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center">
         <input

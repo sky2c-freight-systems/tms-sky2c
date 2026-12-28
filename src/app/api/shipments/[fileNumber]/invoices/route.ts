@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { dollarsToCents } from "@/lib/money";
 import { recomputeShipmentBillableStatus } from "@/lib/billing";
 import { generateInvoiceNumber } from "@/lib/numbering";
 import { autoSyncInvoiceIfPosted } from "@/lib/qbo";
+import { logActivity } from "@/lib/activity";
+import { formatCents } from "@/lib/money";
 
 /** Parses an optional date-ish input (string | null | undefined) into a Date | null | undefined. */
 function parseOptionalDate(value: string | null | undefined): Date | null | undefined {
@@ -19,9 +21,9 @@ function parseOptionalDate(value: string | null | undefined): Date | null | unde
 /** GET /api/shipments/[fileNumber]/invoices — list ArInvoice rows for this shipment, newest first. */
 export async function GET(_request: Request, { params }: { params: Promise<{ fileNumber: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("invoices.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber } = await params;
@@ -55,9 +57,9 @@ const createInvoiceSchema = z.object({
  */
 export async function POST(request: Request, { params }: { params: Promise<{ fileNumber: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("invoices.create");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber } = await params;
@@ -112,6 +114,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ fil
     },
   });
 
+  await logActivity({
+    module: "invoice",
+    action: "created",
+    recordType: "shipment",
+    recordId: invoice.shipmentId,
+    recordLabel: invoice.fileNumber,
+    summary: `Created invoice ${invoice.invoiceNo} (${formatCents(invoice.totalChargeCents)}) for shipment ${fileNumber}`,
+    detail: { invoiceId: invoice.id, invoiceNo: invoice.invoiceNo, amount: invoice.totalChargeCents / 100, status: invoice.status },
+  });
   await recomputeShipmentBillableStatus(shipment.id);
   const qboSyncError = await autoSyncInvoiceIfPosted(invoice.id, invoice.status);
 

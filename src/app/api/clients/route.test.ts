@@ -4,7 +4,10 @@ type Row = Record<string, unknown>;
 
 const db = vi.hoisted(() => ({ clients: [] as Row[], qboPushes: 0 }));
 
-vi.mock("@/lib/session", () => ({ requireSession: async () => ({ userId: "u".repeat(24) }) }));
+vi.mock("@/lib/access", () => ({
+  requirePermission: async () => ({ userId: "u".repeat(24) }),
+  accessErrorResponse: () => new Response(JSON.stringify({ error: "denied" }), { status: 401 }),
+}));
 vi.mock("@/lib/numbering", () => ({ generateClientId: async (name: string) => `${name.slice(0, 4)}1` }));
 vi.mock("@/lib/qbo", () => ({ ensureCustomerInQBO: async () => { db.qboPushes += 1; } }));
 vi.mock("@/lib/prisma", () => ({

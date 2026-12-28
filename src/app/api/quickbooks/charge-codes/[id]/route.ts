@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
+import { logActivity } from "@/lib/activity";
 
 const patchSchema = z.object({
   chargeCode: z.string().min(1).optional(),
@@ -15,9 +16,9 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quickbooks.manage");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -34,6 +35,15 @@ export async function PATCH(
     const row = await prisma.chargeCodeQboItemMap.update({
       where: { id },
       data: parsed.data,
+    });
+    await logActivity({
+      module: "quickbooks",
+      action: "updated",
+      recordType: "charge-code-map",
+      recordId: row.id,
+      recordLabel: row.chargeCode,
+      summary: `Edited the QuickBooks mapping for charge code ${row.chargeCode}`,
+      detail: parsed.data,
     });
     return NextResponse.json({ row });
   } catch (err) {

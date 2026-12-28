@@ -2,12 +2,15 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import CargoEditor from "./CargoEditor";
+import { pageAccessDenied } from "@/lib/pageAccess";
 
 interface PageProps {
   params: Promise<{ fileNumber: string }>;
 }
 
 export default async function ShipmentCargoPage({ params }: PageProps) {
+  const denied = await pageAccessDenied("cargo.view");
+  if (denied) return denied;
   const { fileNumber } = await params;
 
   const shipment = await prisma.domesticWarehouseShipment.findUnique({ where: { fileNumber } });

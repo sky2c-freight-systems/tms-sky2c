@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
+import { logActivity } from "@/lib/activity";
 
 export async function GET() {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quickbooks.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const rows = await prisma.chargeCodeQboItemMap.findMany({
@@ -25,9 +26,9 @@ const createSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quickbooks.manage");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const body = await request.json().catch(() => null);
@@ -47,6 +48,14 @@ export async function POST(request: Request) {
         qboItemName: parsed.data.qboItemName,
         isActive: parsed.data.isActive ?? true,
       },
+    });
+    await logActivity({
+      module: "quickbooks",
+      action: "created",
+      recordType: "charge-code-map",
+      recordId: row.id,
+      recordLabel: row.chargeCode,
+      summary: `Mapped charge code ${row.chargeCode} to QuickBooks item ${row.qboItemName ?? row.qboItemId}`,
     });
     return NextResponse.json({ row }, { status: 201 });
   } catch (err) {

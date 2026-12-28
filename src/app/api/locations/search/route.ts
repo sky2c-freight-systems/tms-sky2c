@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { escapeRegex } from "@/lib/mongoText";
 
 /**
@@ -11,9 +11,9 @@ import { escapeRegex } from "@/lib/mongoText";
  */
 export async function GET(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission(null);
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { searchParams } = new URL(request.url);

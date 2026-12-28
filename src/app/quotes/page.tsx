@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { formatCents } from "@/lib/money";
 import { QUOTE_STATUS_LABELS, QUOTE_STATUS_VALUES, type QuoteStatus } from "@/lib/quoteAccessorials";
 import LoadingOverlay from "@/components/LoadingOverlay";
+import { useCan } from "@/components/AccessProvider";
 
 interface QuoteRow {
   id: string;
@@ -26,6 +27,7 @@ function fmtDate(value: string | null): string {
 const PAGE_SIZE_OPTIONS = [50, 100, 150, 200];
 
 export default function QuotesPage() {
+  const canCreate = useCan("quotes.create");
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<QuoteStatus | null>(null);
   const [page, setPage] = useState(1);
@@ -65,12 +67,14 @@ export default function QuotesPage() {
     <div className="mx-auto max-w-6xl p-6">
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-xl font-semibold">Quotes</h1>
-        <Link
-          href="/quotes/new"
-          className="rounded bg-brand px-3 py-1.5 text-sm text-white hover:bg-brand-dark dark:bg-zinc-100 dark:text-zinc-900"
-        >
-          + New Quote
-        </Link>
+        {canCreate && (
+          <Link
+            href="/quotes/new"
+            className="rounded bg-brand px-3 py-1.5 text-sm text-white hover:bg-brand-dark dark:bg-zinc-100 dark:text-zinc-900"
+          >
+            + New Quote
+          </Link>
+        )}
       </div>
 
       <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center">

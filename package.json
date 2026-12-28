@@ -11,6 +11,8 @@
     "db:seed": "tsx prisma/seed.ts",
     "aes:monkey": "tsx scripts/aes-monkey.ts",
     "legacy:import": "tsx scripts/legacy-import.ts",
+    "roles:setup": "tsx scripts/setup-roles.ts",
+    "commodities:backfill": "tsx scripts/commodities-backfill.ts",
     "test": "vitest run"
   },
   "dependencies": {
@@ -19,6 +21,7 @@
     "bcryptjs": "^3.0.3",
     "date-fns": "^4.4.0",
     "decimal.js": "^10.6.0",
+    "exceljs": "^4.4.0",
     "intuit-oauth": "^4.2.3",
     "iron-session": "^8.0.4",
     "lucide-react": "^1.94.0",
@@ -45,7 +48,6 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.10",
-    "exceljs": "^4.4.0",
     "playwright-core": "^1.63.0",
     "tailwindcss": "^4",
     "tsx": "^4.19.2",

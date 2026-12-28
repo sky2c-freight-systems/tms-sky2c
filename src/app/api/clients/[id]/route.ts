@@ -2,17 +2,18 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { buildPrintableAddress } from "@/lib/clientService";
 import { dollarsToCents } from "@/lib/money";
 import { ensureCustomerInQBO } from "@/lib/qbo";
+import { diffChanges, logActivity } from "@/lib/activity";
 
 /** GET /api/clients/[id] — single client by id. */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission(null);
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -64,9 +65,9 @@ const updateClientSchema = z.object({
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("clients.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -142,6 +143,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
 
   const client = await prisma.client.update({ where: { id }, data: update });
+  await logActivity({
+    module: "client",
+    action: "updated",
+    recordId: client.id,
+    recordLabel: `${client.clientId} · ${client.name}`,
+    summary: `Edited client ${client.name}`,
+    changes: diffChanges(existing as unknown as Record<string, unknown>, update as Record<string, unknown>),
+  });
 
   // Best-effort: Accounting Email Address is the authoritative billing email QBO
   // invoices go to (see ensureCustomerInQBO's email-diff logic in qbo.ts). For a client

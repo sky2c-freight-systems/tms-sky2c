@@ -30,10 +30,15 @@ function cargoRows(d: HawbData): string {
   const rows: string[] = [];
   let used = 0;
   let prevCommodity = "";
+  let prevHs = "";
   d.lines.forEach((l) => {
     const nature: string[] = [];
-    if (l.commodity && l.commodity !== prevCommodity) nature.push(l.commodity);
+    const newCommodity = !!l.commodity && l.commodity !== prevCommodity;
+    if (newCommodity) nature.push(l.commodity);
+    const hs = (l.hsCode ?? "").trim();
+    if (hs && (hs !== prevHs || newCommodity)) nature.push(`HS CODE: ${hs}`);
     prevCommodity = l.commodity || prevCommodity;
+    prevHs = hs || prevHs;
     const dims = lineDimensions(l);
     if (dims) nature.push(dims);
     used += Math.max(1, nature.join("\n").split("\n").length, [l.rateClass, l.itemNo].filter(Boolean).length);

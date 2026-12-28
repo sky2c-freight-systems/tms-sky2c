@@ -7,6 +7,7 @@ import { SHIPMENT_STATUS_LABELS, toOptions } from "@/lib/enumLabels";
 import { LAYOUT_GROUPS } from "@/lib/zohoLayouts";
 import { formatCents } from "@/lib/money";
 import LoadingOverlay from "@/components/LoadingOverlay";
+import { useCan } from "@/components/AccessProvider";
 
 interface ShipmentRow {
   id: string;
@@ -90,6 +91,7 @@ function DepartmentBadge({ name }: { name: string | null }) {
 }
 
 export default function ShipmentsPage() {
+  const canCreate = useCan("shipments.create");
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [department, setDepartment] = useState("");
@@ -361,13 +363,15 @@ export default function ShipmentsPage() {
           <h1 className="text-lg font-semibold tracking-tight text-slate-900">Shipments</h1>
           <p className="text-[12px] text-slate-500">{total.toLocaleString()} shipment(s)</p>
         </div>
-        <Link
-          href="/shipments/new"
-          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-[13px] font-semibold text-navy shadow-sm shadow-lime-500/20 transition hover:bg-accent-dark"
-        >
-          <Plus className="h-4 w-4" />
-          New Shipment
-        </Link>
+        {canCreate && (
+          <Link
+            href="/shipments/new"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-[13px] font-semibold text-navy shadow-sm shadow-lime-500/20 transition hover:bg-accent-dark"
+          >
+            <Plus className="h-4 w-4" />
+            New Shipment
+          </Link>
+        )}
       </div>
 
       <div className={`${glass} mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-center`}>

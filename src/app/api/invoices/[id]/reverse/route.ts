@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { recomputeShipmentBillableStatus } from "@/lib/billing";
 import { generateInvoiceNumber } from "@/lib/numbering";
 import { autoSyncInvoiceIfPosted } from "@/lib/qbo";
+import { logActivity } from "@/lib/activity";
+import { formatCents } from "@/lib/money";
 
 /**
  * POST /api/invoices/[id]/reverse — only available on a POSTED invoice. Creates a NEW
@@ -21,9 +23,9 @@ import { autoSyncInvoiceIfPosted } from "@/lib/qbo";
  */
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("invoices.post");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -59,6 +61,16 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
       status: "POSTED",
       reversalOfId: original.id,
     },
+  });
+
+  await logActivity({
+    module: "invoice",
+    action: "reversed",
+    recordType: "shipment",
+    recordId: reversal.shipmentId,
+    recordLabel: reversal.fileNumber,
+    summary: `Reversed invoice ${original.invoiceNo ?? ""} with ${reversal.invoiceNo} (${formatCents(reversal.totalChargeCents)}) on shipment ${reversal.fileNumber}`.replace(/\s+/g, " "),
+    detail: { invoiceId: reversal.id, invoiceNo: reversal.invoiceNo, amount: reversal.totalChargeCents / 100, status: reversal.status, reversalOf: original.invoiceNo },
   });
 
   if (reversal.shipmentId) {

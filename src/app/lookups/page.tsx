@@ -2,9 +2,12 @@
 
 import { useEffect, useState, type SubmitEvent } from "react";
 import LoadingOverlay from "@/components/LoadingOverlay";
+import CommodityTab from "./CommodityTab";
 
 const CATEGORIES = ["CLIENT_TYPE", "CONTAINER_TYPE", "PIECE_TYPE", "CHARGE_CODE", "CURRENCY"] as const;
 type Category = (typeof CATEGORIES)[number];
+const TABS = [...CATEGORIES, "COMMODITY"] as const;
+type Tab = (typeof TABS)[number];
 
 interface LookupRow {
   id: string;
@@ -18,7 +21,8 @@ interface LookupRow {
 const emptyNew = { value: "", label: "", sortOrder: "0" };
 
 export default function LookupsPage() {
-  const [category, setCategory] = useState<Category>("CLIENT_TYPE");
+  const [tab, setTab] = useState<Tab>("CLIENT_TYPE");
+  const category: Category = tab === "COMMODITY" ? "CLIENT_TYPE" : tab;
   const [rows, setRows] = useState<LookupRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,13 +139,13 @@ export default function LookupsPage() {
       <h1 className="mb-4 text-xl font-semibold">Lookup Values</h1>
 
       <div className="mb-4 flex flex-wrap gap-1.5 border-b border-zinc-200 pb-2 dark:border-zinc-800">
-        {CATEGORIES.map((cat) => (
+        {TABS.map((cat) => (
           <button
             key={cat}
             type="button"
-            onClick={() => setCategory(cat)}
+            onClick={() => setTab(cat)}
             className={`rounded px-3 py-1.5 text-sm ${
-              category === cat
+              tab === cat
                 ? "bg-brand text-white dark:bg-zinc-100 dark:text-zinc-900"
                 : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
             }`}
@@ -151,147 +155,153 @@ export default function LookupsPage() {
         ))}
       </div>
 
-      {error && <p className="mb-2 text-sm text-red-600">{error}</p>}
+      {tab === "COMMODITY" ? (
+        <CommodityTab />
+      ) : (
+        <>
+        {error && <p className="mb-2 text-sm text-red-600">{error}</p>}
 
-      <form onSubmit={submitNew} className="mb-4 flex flex-col gap-2 rounded border border-dashed border-zinc-300 p-3 sm:flex-row sm:items-end dark:border-zinc-700">
-        <div className="grid flex-1 grid-cols-3 gap-2">
-          <div>
-            <label className="ui-label mb-1 block">Value (key)</label>
-            <input
-              className="ui-input w-full"
-              value={newRow.value}
-              onChange={(e) => setNewRow({ ...newRow, value: e.target.value })}
-              disabled={adding}
-            />
+        <form onSubmit={submitNew} className="mb-4 flex flex-col gap-2 rounded border border-dashed border-zinc-300 p-3 sm:flex-row sm:items-end dark:border-zinc-700">
+          <div className="grid flex-1 grid-cols-3 gap-2">
+            <div>
+              <label className="ui-label mb-1 block">Value (key)</label>
+              <input
+                className="ui-input w-full"
+                value={newRow.value}
+                onChange={(e) => setNewRow({ ...newRow, value: e.target.value })}
+                disabled={adding}
+              />
+            </div>
+            <div>
+              <label className="ui-label mb-1 block">Label</label>
+              <input
+                className="ui-input w-full"
+                value={newRow.label}
+                onChange={(e) => setNewRow({ ...newRow, label: e.target.value })}
+                disabled={adding}
+              />
+            </div>
+            <div>
+              <label className="ui-label mb-1 block">Sort Order</label>
+              <input
+                type="number"
+                className="ui-input w-full"
+                value={newRow.sortOrder}
+                onChange={(e) => setNewRow({ ...newRow, sortOrder: e.target.value })}
+                disabled={adding}
+              />
+            </div>
           </div>
-          <div>
-            <label className="ui-label mb-1 block">Label</label>
-            <input
-              className="ui-input w-full"
-              value={newRow.label}
-              onChange={(e) => setNewRow({ ...newRow, label: e.target.value })}
-              disabled={adding}
-            />
-          </div>
-          <div>
-            <label className="ui-label mb-1 block">Sort Order</label>
-            <input
-              type="number"
-              className="ui-input w-full"
-              value={newRow.sortOrder}
-              onChange={(e) => setNewRow({ ...newRow, sortOrder: e.target.value })}
-              disabled={adding}
-            />
-          </div>
-        </div>
-        <button
-          type="submit"
-          disabled={adding}
-          className="h-fit rounded bg-brand px-3 py-1.5 text-sm text-white hover:bg-brand-dark disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
-        >
-          {adding ? "Adding..." : "Add"}
-        </button>
-      </form>
+          <button
+            type="submit"
+            disabled={adding}
+            className="h-fit rounded bg-brand px-3 py-1.5 text-sm text-white hover:bg-brand-dark disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+          >
+            {adding ? "Adding..." : "Add"}
+          </button>
+        </form>
 
-      <div className="relative overflow-auto rounded border border-zinc-200 dark:border-zinc-800">
-        <LoadingOverlay show={loading} />
-        <table className="w-full text-sm">
-          <thead className="bg-zinc-50 dark:bg-zinc-800">
-            <tr>
-              <th className="px-3 py-2 text-left font-medium">Value</th>
-              <th className="px-3 py-2 text-left font-medium">Label</th>
-              <th className="px-3 py-2 text-left font-medium">Sort</th>
-              <th className="px-3 py-2 text-left font-medium">Status</th>
-              <th className="px-3 py-2"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) =>
-              editingId === row.id ? (
-                <tr key={row.id} className="border-t border-zinc-100 dark:border-zinc-800">
-                  <td className="px-3 py-2">
-                    <input
-                      className="ui-input ui-input-sm w-full"
-                      value={editRow.value}
-                      onChange={(e) => setEditRow({ ...editRow, value: e.target.value })}
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      className="ui-input ui-input-sm w-full"
-                      value={editRow.label}
-                      onChange={(e) => setEditRow({ ...editRow, label: e.target.value })}
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      type="number"
-                      className="ui-input ui-input-sm w-20"
-                      value={editRow.sortOrder}
-                      onChange={(e) => setEditRow({ ...editRow, sortOrder: e.target.value })}
-                    />
-                  </td>
-                  <td className="px-3 py-2 text-zinc-500">{row.isActive ? "Active" : "Inactive"}</td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => saveEdit(row.id)}
-                      disabled={savingId === row.id}
-                      className="mr-2 rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 dark:border-zinc-700"
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingId(null)}
-                      className="rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 dark:border-zinc-700"
-                    >
-                      Cancel
-                    </button>
-                  </td>
-                </tr>
-              ) : (
-                <tr key={row.id} className="border-t border-zinc-100 dark:border-zinc-800">
-                  <td className="px-3 py-2 font-mono text-xs">{row.value}</td>
-                  <td className="px-3 py-2">{row.label}</td>
-                  <td className="px-3 py-2 text-zinc-500">{row.sortOrder}</td>
-                  <td className="px-3 py-2">
-                    {row.isActive ? (
-                      <span className="text-green-700 dark:text-green-500">Active</span>
-                    ) : (
-                      <span className="text-zinc-400">Inactive</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => startEdit(row)}
-                      className="mr-2 rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 dark:border-zinc-700"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleActive(row)}
-                      disabled={savingId === row.id}
-                      className="rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 dark:border-zinc-700"
-                    >
-                      {row.isActive ? "Deactivate" : "Activate"}
-                    </button>
-                  </td>
-                </tr>
-              )
-            )}
-            {!loading && rows.length === 0 && (
+        <div className="relative overflow-auto rounded border border-zinc-200 dark:border-zinc-800">
+          <LoadingOverlay show={loading} />
+          <table className="w-full text-sm">
+            <thead className="bg-zinc-50 dark:bg-zinc-800">
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-zinc-500">
-                  No values in this category yet.
-                </td>
+                <th className="px-3 py-2 text-left font-medium">Value</th>
+                <th className="px-3 py-2 text-left font-medium">Label</th>
+                <th className="px-3 py-2 text-left font-medium">Sort</th>
+                <th className="px-3 py-2 text-left font-medium">Status</th>
+                <th className="px-3 py-2"></th>
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {rows.map((row) =>
+                editingId === row.id ? (
+                  <tr key={row.id} className="border-t border-zinc-100 dark:border-zinc-800">
+                    <td className="px-3 py-2">
+                      <input
+                        className="ui-input ui-input-sm w-full"
+                        value={editRow.value}
+                        onChange={(e) => setEditRow({ ...editRow, value: e.target.value })}
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        className="ui-input ui-input-sm w-full"
+                        value={editRow.label}
+                        onChange={(e) => setEditRow({ ...editRow, label: e.target.value })}
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        type="number"
+                        className="ui-input ui-input-sm w-20"
+                        value={editRow.sortOrder}
+                        onChange={(e) => setEditRow({ ...editRow, sortOrder: e.target.value })}
+                      />
+                    </td>
+                    <td className="px-3 py-2 text-zinc-500">{row.isActive ? "Active" : "Inactive"}</td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => saveEdit(row.id)}
+                        disabled={savingId === row.id}
+                        className="mr-2 rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 dark:border-zinc-700"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 dark:border-zinc-700"
+                      >
+                        Cancel
+                      </button>
+                    </td>
+                  </tr>
+                ) : (
+                  <tr key={row.id} className="border-t border-zinc-100 dark:border-zinc-800">
+                    <td className="px-3 py-2 font-mono text-xs">{row.value}</td>
+                    <td className="px-3 py-2">{row.label}</td>
+                    <td className="px-3 py-2 text-zinc-500">{row.sortOrder}</td>
+                    <td className="px-3 py-2">
+                      {row.isActive ? (
+                        <span className="text-green-700 dark:text-green-500">Active</span>
+                      ) : (
+                        <span className="text-zinc-400">Inactive</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => startEdit(row)}
+                        className="mr-2 rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 dark:border-zinc-700"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleActive(row)}
+                        disabled={savingId === row.id}
+                        className="rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 dark:border-zinc-700"
+                      >
+                        {row.isActive ? "Deactivate" : "Activate"}
+                      </button>
+                    </td>
+                  </tr>
+                )
+              )}
+              {!loading && rows.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-3 py-6 text-center text-zinc-500">
+                    No values in this category yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        </>
+      )}
     </div>
   );
 }

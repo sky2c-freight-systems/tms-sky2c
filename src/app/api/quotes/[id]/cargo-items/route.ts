@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { dollarsToCents } from "@/lib/money";
+import { logActivity, snapshotChanges } from "@/lib/activity";
 
 /** GET /api/quotes/[id]/cargo-items — all QuoteCargoItem rows for one quote. */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quotes.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -34,9 +35,9 @@ const createCargoItemSchema = z.object({
 /** POST /api/quotes/[id]/cargo-items — create a new QuoteCargoItem row nested under the quote. */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quotes.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -69,6 +70,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       grossSizeCft: data.grossSizeCft ?? undefined,
       declaredValueCents: declaredValueCents ?? undefined,
     },
+  });
+
+  await logActivity({
+    module: "quote",
+    action: "cargo_added",
+    recordType: "quote",
+    recordId: id,
+    summary: "Added a cargo line to a quote",
+    changes: snapshotChanges(item as unknown as Record<string, unknown>, ["quoteId"]),
   });
 
   return NextResponse.json(item, { status: 201 });

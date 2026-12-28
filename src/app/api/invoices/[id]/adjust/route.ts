@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { dollarsToCents } from "@/lib/money";
 import { recomputeShipmentBillableStatus } from "@/lib/billing";
 import { generateInvoiceNumber } from "@/lib/numbering";
 import { autoSyncInvoiceIfPosted } from "@/lib/qbo";
+import { logActivity } from "@/lib/activity";
+import { formatCents } from "@/lib/money";
 
 const adjustInvoiceSchema = z.object({
   totalCharge: z.union([z.string(), z.number()]),
@@ -27,9 +29,9 @@ const adjustInvoiceSchema = z.object({
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("invoices.post");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -85,6 +87,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       isAdjustment: true,
       adjustmentOfId: original.id,
     },
+  });
+
+  await logActivity({
+    module: "invoice",
+    action: "adjusted",
+    recordType: "shipment",
+    recordId: adjustment.shipmentId,
+    recordLabel: adjustment.fileNumber,
+    summary: `Adjusted invoice ${original.invoiceNo ?? ""} with ${adjustment.invoiceNo} (${formatCents(adjustment.totalChargeCents)}) on shipment ${adjustment.fileNumber}`.replace(/\s+/g, " "),
+    detail: { invoiceId: adjustment.id, invoiceNo: adjustment.invoiceNo, amount: adjustment.totalChargeCents / 100, status: adjustment.status, adjustmentOf: original.invoiceNo },
   });
 
   if (adjustment.shipmentId) {

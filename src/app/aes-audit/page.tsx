@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AUDIT_EVENT_TYPES, AUDIT_PAGE_SIZE, listAuditEvents, parseAuditFilters, type EventView } from "@/lib/aes/audit";
+import { pageAccessDenied } from "@/lib/pageAccess";
 
 // Live audit trail: never prerender or cache (see the same note on /zoho-sync).
 export const dynamic = "force-dynamic";
@@ -18,6 +19,8 @@ function one(v: string | string[] | undefined): string {
 
 /** Staff-wide, read-only list of AES / CBP audit events with filters and CSV export. */
 export default async function AesAuditPage({ searchParams }: PageProps) {
+  const denied = await pageAccessDenied("aes.audit");
+  if (denied) return denied;
   const query = await searchParams;
   const filters = parseAuditFilters(query);
   const page = Math.max(1, Number.parseInt(one(query.page), 10) || 1);

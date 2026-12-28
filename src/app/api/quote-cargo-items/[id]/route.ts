@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { dollarsToCents } from "@/lib/money";
+import { diffChanges, logActivity, snapshotChanges } from "@/lib/activity";
 
 const updateCargoItemSchema = z.object({
   description: z.string().nullish(),
@@ -17,9 +18,9 @@ const updateCargoItemSchema = z.object({
 /** PATCH /api/quote-cargo-items/[id] — update a single QuoteCargoItem row. */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quotes.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -56,15 +57,23 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
 
   const item = await prisma.quoteCargoItem.update({ where: { id }, data: update });
+  await logActivity({
+    module: "quote",
+    action: "cargo_updated",
+    recordType: "quote",
+    recordId: existing.quoteId,
+    summary: "Edited a cargo line on a quote",
+    changes: diffChanges(existing as unknown as Record<string, unknown>, update as Record<string, unknown>),
+  });
   return NextResponse.json(item);
 }
 
 /** DELETE /api/quote-cargo-items/[id] — remove a single QuoteCargoItem row. */
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quotes.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -74,5 +83,13 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   }
 
   await prisma.quoteCargoItem.delete({ where: { id } });
+  await logActivity({
+    module: "quote",
+    action: "cargo_deleted",
+    recordType: "quote",
+    recordId: existing.quoteId,
+    summary: "Deleted a cargo line from a quote",
+    changes: snapshotChanges(existing as unknown as Record<string, unknown>, ["quoteId"]),
+  });
   return NextResponse.json({ ok: true });
 }

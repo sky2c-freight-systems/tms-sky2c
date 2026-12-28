@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
+import { logActivity, snapshotChanges } from "@/lib/activity";
 
 /**
  * GET /api/shipments/[fileNumber]/delivery-orders
@@ -10,9 +11,9 @@ import { requireSession } from "@/lib/session";
  */
 export async function GET(_request: Request, { params }: { params: Promise<{ fileNumber: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("cargo.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber } = await params;
@@ -47,9 +48,9 @@ function toDateOrNull(value: string | null | undefined): Date | null {
 /** POST /api/shipments/[fileNumber]/delivery-orders — create a DeliveryOrder tied to this shipment. */
 export async function POST(request: Request, { params }: { params: Promise<{ fileNumber: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("cargo.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber } = await params;
@@ -81,6 +82,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ fil
       notes: data.notes ?? undefined,
       status: data.status ?? undefined,
     },
+  });
+
+  await logActivity({
+    module: "delivery-order",
+    action: "created",
+    recordType: "shipment",
+    recordId: shipment.id,
+    recordLabel: fileNumber,
+    summary: `Added a delivery order to shipment ${fileNumber}`,
+    changes: snapshotChanges(deliveryOrder as unknown as Record<string, unknown>, ["shipmentId"]),
   });
 
   return NextResponse.json({ data: deliveryOrder }, { status: 201 });

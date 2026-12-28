@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import Spinner from "@/components/Spinner";
+import ClientLookupField from "@/components/ClientLookupField";
+import CommodityLookupField from "@/components/CommodityLookupField";
 import {
   SAVED_FIELDS,
   awbTotals,
@@ -172,6 +174,47 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
     );
   }
 
+  async function pickParty(party: "shipper" | "consignee", id: string | null) {
+    const idKey = party === "shipper" ? "shipperId" : "consigneeId";
+    const codeKey = party === "shipper" ? "shipperCode" : "consigneeCode";
+    if (!id) {
+      setForm((f) => (f ? { ...f, [idKey]: "", [codeKey]: "" } : f));
+      return;
+    }
+    try {
+      const res = await fetch(`/api/clients/${id}`);
+      if (!res.ok) throw new Error();
+      const c = await res.json();
+      const text = (c.printableAddress as string | null)?.trim() || (c.name as string);
+      setForm((f) => (f ? { ...f, [idKey]: id, [codeKey]: c.clientId ?? "", [party]: text } : f));
+    } catch {
+      setForm((f) => (f ? { ...f, [idKey]: id } : f));
+    }
+  }
+
+  function partyCell(party: "shipper" | "consignee", title: string, rows: number): ReactNode {
+    if (!form) return null;
+    const idKey = party === "shipper" ? "shipperId" : "consigneeId";
+    return (
+      <div className={`${SPAN[4]} flex flex-col gap-1.5 border-b border-r border-zinc-200 p-1.5`}>
+        <ClientLookupField
+          label={title}
+          role={party === "shipper" ? "SHIPPER" : "CONSIGNEE"}
+          value={form[idKey] || null}
+          onChange={(id) => void pickParty(party, id)}
+          disabled={generating}
+        />
+        <label className="flex flex-col gap-0.5">
+          <span className="flex items-center gap-1.5 text-[11px] text-zinc-600">
+            {title} as printed
+            <span className="shrink-0 text-[10px] font-semibold text-brand" title="Saved to the shipment when changed">●</span>
+          </span>
+          <textarea rows={rows} className={inputClass} value={form[party]} onChange={(e) => setField(party, e.target.value)} disabled={generating} />
+        </label>
+      </div>
+    );
+  }
+
   function section(title: string, children: ReactNode) {
     return (
       <div>
@@ -194,6 +237,7 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
     { key: "rate", title: "Rate / Charge", width: "w-20" },
     { key: "total", title: "Total", width: "w-24" },
     { key: "commodity", title: "Commodity (nature of goods)", width: "min-w-[14rem]" },
+    { key: "hsCode", title: "HS Code", width: "w-24" },
   ];
 
   return (
@@ -261,7 +305,7 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
               {section(
                 "Parties and air waybill",
                 <>
-                  {field("shipper", "Shipper", 4, { rows: 3 })}
+                  {partyCell("shipper", "Shipper", 3)}
                   {field("shipperCode", "Shipper Code", 2)}
                   {kind === "hawb" ? (
                     <>
@@ -271,7 +315,7 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
                   ) : (
                     field("awb", "Master AWB (e.g. 098-32105640)", 6)
                   )}
-                  {field("consignee", "Consignee", 4, { rows: 4 })}
+                  {partyCell("consignee", "Consignee", 4)}
                   {field("consigneeCode", "Consignee Code", 2)}
                   {field("issuedBy", "Issued by (airline)", 6)}
                   {field("issuingAgent", "Issuing Carrier's Agent Name and City", 6, { rows: 3 })}
@@ -310,7 +354,7 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
                   <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Cargo (pallets, commodity, weights)</h4>
                   <button
                     type="button"
-                    onClick={() => setLines((lines) => [...lines, { ...emptyAwbLine(), commodity: lines[lines.length - 1]?.commodity ?? "" }], false)}
+                    onClick={() => setLines((lines) => [...lines, { ...emptyAwbLine(), commodity: lines[lines.length - 1]?.commodity ?? "", hsCode: lines[lines.length - 1]?.hsCode ?? "" }], false)}
                     disabled={generating}
                     className="inline-flex items-center gap-1 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100"
                   >
@@ -339,13 +383,26 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
                             <td className="px-1.5 py-1 text-zinc-500">{i + 1}</td>
                             {lineCols.map((c) => (
                               <td key={c.key} className={`px-1 py-1 ${c.width}`}>
-                                <input
-                                  className={cellInputClass}
-                                  value={l[c.key]}
-                                  onChange={(e) => setLine(i, c.key, e.target.value)}
-                                  disabled={generating}
-                                  aria-label={`${c.title} row ${i + 1}`}
-                                />
+                                {c.key === "commodity" ? (
+                                  <CommodityLookupField
+                                    value={l.commodity}
+                                    onChange={(v) => setLine(i, "commodity", v)}
+                                    onPick={(cm) =>
+                                      setLines((lines) => lines.map((x, j) => (j === i ? { ...x, commodity: cm.name, hsCode: cm.hsCode ?? x.hsCode } : x)), false)
+                                    }
+                                    hsCode={l.hsCode}
+                                    disabled={generating}
+                                    ariaLabel={`${c.title} row ${i + 1}`}
+                                  />
+                                ) : (
+                                  <input
+                                    className={`${cellInputClass}${c.key === "hsCode" ? " font-mono" : ""}`}
+                                    value={l[c.key] ?? ""}
+                                    onChange={(e) => setLine(i, c.key, e.target.value)}
+                                    disabled={generating}
+                                    aria-label={`${c.title} row ${i + 1}`}
+                                  />
+                                )}
                               </td>
                             ))}
                             <td className="whitespace-nowrap px-1 py-1 text-right tabular-nums text-zinc-600">{vol ? vol.toFixed(3) : "—"}</td>
@@ -390,7 +447,7 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
                             title="Total chargeable kg (saved to the shipment when changed)"
                           />
                         </td>
-                        <td colSpan={3} />
+                        <td colSpan={4} />
                         <td className="whitespace-nowrap px-1 py-1.5 text-right tabular-nums">{totals.volumeM3 ? totals.volumeM3.toFixed(3) : "—"}</td>
                         <td />
                       </tr>
@@ -399,7 +456,7 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
                 </div>
                 <p className="mt-1 text-[11px] text-zinc-500">
                   Totals fill in from the rows once every row has a weight; you can also type them. Dimensions print as &quot;N @ LxWxH
-                  IN&quot; under the commodity.
+                  IN&quot; and the HS code as &quot;HS CODE: …&quot; under the commodity.
                 </p>
                 <div className="mt-2 grid grid-cols-12 overflow-hidden rounded border-l border-t border-zinc-200">
                   {field("goodsNote", "Extra lines for Nature and Quantity of Goods (e.g. HS code, marks)", 12, { rows: 2 })}

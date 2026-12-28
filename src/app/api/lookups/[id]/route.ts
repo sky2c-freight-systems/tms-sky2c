@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
+import { diffChanges, logActivity } from "@/lib/activity";
 
 const updateLookupSchema = z.object({
   category: z.string().min(1).optional(),
@@ -14,9 +15,9 @@ const updateLookupSchema = z.object({
 /** PATCH /api/lookups/[id] — partial update (also used to reactivate a soft-deleted row). */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("lookups.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -42,6 +43,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       isActive: data.isActive,
     },
   });
+  await logActivity({
+    module: "lookup",
+    action: "updated",
+    recordId: lookup.id,
+    recordLabel: `${lookup.category}: ${lookup.value}`,
+    summary: `Edited ${lookup.category} value ${lookup.value}`,
+    changes: diffChanges(existing as unknown as Record<string, unknown>, data as Record<string, unknown>),
+  });
 
   return NextResponse.json(lookup);
 }
@@ -49,9 +58,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 /** DELETE /api/lookups/[id] — soft delete (sets isActive: false; rows are never hard-deleted). */
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("lookups.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -61,5 +70,12 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   }
 
   const lookup = await prisma.lookupValue.update({ where: { id }, data: { isActive: false } });
+  await logActivity({
+    module: "lookup",
+    action: "deactivated",
+    recordId: lookup.id,
+    recordLabel: `${lookup.category}: ${lookup.value}`,
+    summary: `Deactivated ${lookup.category} value ${lookup.value}`,
+  });
   return NextResponse.json(lookup);
 }

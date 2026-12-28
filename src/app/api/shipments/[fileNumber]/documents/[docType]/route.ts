@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { ShipmentNotFoundError } from "@/lib/pdf/documentData";
 import { renderDocumentHtml, renderDocumentPdf } from "@/lib/pdf/renderDocument";
 import { isDocType } from "@/lib/pdf/documentTypes";
@@ -18,9 +18,9 @@ interface RouteParams {
  */
 export async function GET(request: Request, { params }: RouteParams) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("documents.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber, docType } = await params;

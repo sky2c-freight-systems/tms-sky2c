@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { recomputeShipmentBillableStatus } from "@/lib/billing";
+import { logActivity } from "@/lib/activity";
 
 /**
  * POST /api/invoices/[id]/cancel — transitions an IN_PROGRESS invoice to CANCELLED.
@@ -9,9 +10,9 @@ import { recomputeShipmentBillableStatus } from "@/lib/billing";
  */
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("invoices.post");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -27,6 +28,15 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   }
 
   const invoice = await prisma.arInvoice.update({ where: { id }, data: { status: "CANCELLED" } });
+  await logActivity({
+    module: "invoice",
+    action: "cancelled",
+    recordType: "shipment",
+    recordId: invoice.shipmentId,
+    recordLabel: invoice.fileNumber,
+    summary: `Cancelled invoice ${invoice.invoiceNo ?? ""} on shipment ${invoice.fileNumber}`.replace(/\s+/g, " "),
+    detail: { invoiceId: invoice.id, invoiceNo: invoice.invoiceNo, amount: invoice.totalChargeCents / 100, status: invoice.status },
+  });
 
   if (invoice.shipmentId) {
     await recomputeShipmentBillableStatus(invoice.shipmentId);

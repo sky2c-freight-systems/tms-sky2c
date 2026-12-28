@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { generateQuoteNumber } from "@/lib/numbering";
 import { dollarsToCents } from "@/lib/money";
 import { QUOTE_STATUS_VALUES } from "@/lib/quoteAccessorials";
 import { escapeRegex } from "@/lib/mongoText";
+import { labelClientRefs, logActivity, snapshotChanges } from "@/lib/activity";
 
 const INCOTERMS_VALUES = ["CFR", "CIF", "CIP", "CPT", "DAP", "DAT", "DDP", "EXW", "FAS", "FCA", "FOB"] as const;
 
@@ -28,9 +29,9 @@ function parseDate(value: string | null | undefined): Date | null {
  */
 export async function GET(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quotes.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { searchParams } = new URL(request.url);
@@ -127,9 +128,9 @@ const createQuoteSchema = z.object({
  */
 export async function POST(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quotes.create");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const body = await request.json().catch(() => null);
@@ -193,6 +194,15 @@ export async function POST(request: Request) {
       quotedAmountCents: quotedAmountCents ?? undefined,
       status: "DRAFT",
     },
+  });
+
+  await logActivity({
+    module: "quote",
+    action: "created",
+    recordId: quote.id,
+    recordLabel: String(quote.quoteNumber),
+    summary: `Created quote ${quote.quoteNumber}`,
+    changes: await labelClientRefs(snapshotChanges(quote as unknown as Record<string, unknown>, ["quoteNumber"])),
   });
 
   return NextResponse.json(quote, { status: 201 });

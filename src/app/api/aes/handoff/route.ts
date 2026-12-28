@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { getSession } from "@/lib/session";
 import { buildAesHandoff, resolveAppBaseUrl } from "@/lib/aes/aesHandoff";
 import { requestMeta } from "@/lib/aes/audit";
 import { processHandoffRequest, type HandoffRequestBody } from "@/lib/aes/handoffRequest";
+import { logActivity } from "@/lib/activity";
 
 /**
  * POST /api/aes/handoff — staff only (protected by middleware like every non-public route).
@@ -11,6 +13,11 @@ import { processHandoffRequest, type HandoffRequestBody } from "@/lib/aes/handof
  * action?: "A" | "R", expectedHash?, prodAcknowledged? }. See src/lib/aes/handoffRequest.ts.
  */
 export async function POST(request: Request) {
+  try {
+    await requirePermission("aes.file");
+  } catch (err) {
+    return accessErrorResponse(err);
+  }
   // JSON only: a cross-site HTML form can't send it, and cross-origin fetch would need CORS.
   if (!(request.headers.get("content-type") ?? "").includes("application/json")) {
     return NextResponse.json({ error: "Expected application/json." }, { status: 415 });
@@ -33,6 +40,20 @@ export async function POST(request: Request) {
     const result = await processHandoffRequest(body, actor, requestMeta(request.headers), {
       buildHandoff: (fileNumber, nonce) => buildAesHandoff(fileNumber, { userEmail: session.email, baseUrl, nonce }),
     });
+    if (result.status === 200 && "kind" in result.body) {
+      const fileNumber = String((body as { fileNumber?: unknown }).fileNumber ?? "");
+      await logActivity({
+        module: "aes",
+        action: result.body.kind === "FILING" ? "filing_sent" : "status_checked",
+        recordType: "shipment",
+        recordLabel: fileNumber || null,
+        summary:
+          result.body.kind === "FILING"
+            ? `Sent the AES filing for shipment ${fileNumber} to AESDirect`
+            : `Checked the AES status of shipment ${fileNumber} with CBP`,
+        detail: { submissionId: result.body.submissionId },
+      });
+    }
     return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     // e.g. the shipment couldn't be loaded. Nothing was recorded, so nothing may be sent.

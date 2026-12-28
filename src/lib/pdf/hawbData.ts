@@ -18,6 +18,7 @@ export interface AwbLine {
   rate: string;
   total: string;
   commodity: string;
+  hsCode: string;
 }
 
 export const AWB_LINE_KEYS = [
@@ -32,6 +33,7 @@ export const AWB_LINE_KEYS = [
   "rate",
   "total",
   "commodity",
+  "hsCode",
 ] as const satisfies readonly (keyof AwbLine)[];
 
 export interface AwbFormValues {
@@ -89,6 +91,8 @@ export interface AwbFormValues {
   executedOn: string;
   executedAt: string;
   signedBy: string;
+  shipperId: string;
+  consigneeId: string;
 }
 
 export type AwbTextKey = Exclude<keyof AwbFormValues, "lines">;
@@ -147,6 +151,8 @@ export const AWB_FORM_KEYS = [
   "executedOn",
   "executedAt",
   "signedBy",
+  "shipperId",
+  "consigneeId",
 ] as const satisfies readonly AwbTextKey[];
 
 export type HawbData = AwbFormValues;
@@ -195,7 +201,7 @@ function executedDate(d: Date): string {
 }
 
 export function emptyAwbLine(): AwbLine {
-  return { pieces: "", length: "", width: "", height: "", grossKg: "", rateClass: "", itemNo: "", chargeableKg: "", rate: "", total: "", commodity: "" };
+  return { pieces: "", length: "", width: "", height: "", grossKg: "", rateClass: "", itemNo: "", chargeableKg: "", rate: "", total: "", commodity: "", hsCode: "" };
 }
 
 export function lineVolumeM3(line: AwbLine): number | null {
@@ -229,6 +235,7 @@ export function buildHawbData(
   const pallets = str(shipment.palletsDimensions);
   const groups = palletGroups(pallets);
   const commodity = str(shipment.cargoDescription);
+  const hsCodes = (shipment.cargoHsCodes ?? []).map((v) => str(v));
 
   const gross = kg(shipment.grossWeight);
   const chargeableRaw = kg(shipment.chargeableWeight);
@@ -247,8 +254,9 @@ export function buildHawbData(
         chargeableKg: groups.length === 1 ? chargeableText : "",
         total: i === 0 ? "AS AGREED" : "",
         commodity,
+        hsCode: hsCodes[i] ?? "",
       }))
-    : [{ ...emptyAwbLine(), grossKg: grossText, chargeableKg: chargeableText, total: "AS AGREED", commodity }];
+    : [{ ...emptyAwbLine(), grossKg: grossText, chargeableKg: chargeableText, total: "AS AGREED", commodity, hsCode: hsCodes[0] ?? "" }];
 
   const awb = str(zf.cf_awb);
   const hawbNumber = str(zf.cf_hawb) || (ref ? `${ref}-01` : shipment.fileNumber);
@@ -308,6 +316,8 @@ export function buildHawbData(
     executedOn: executedDate(now),
     executedAt: "",
     signedBy: str(signedBy).toUpperCase(),
+    shipperId: str(shipment.shipperId),
+    consigneeId: str(shipment.consigneeId),
   };
 }
 
@@ -318,7 +328,7 @@ export function normalizeAwbForm(form: AwbFormValues): AwbFormValues {
   out.destinationCountry = out.destinationCountry.toUpperCase();
   out.signedBy = out.signedBy.toUpperCase();
   out.lines = form.lines
-    .map((l) => Object.fromEntries(AWB_LINE_KEYS.map((k) => [k, l[k].trim()])) as unknown as AwbLine)
+    .map((l) => Object.fromEntries(AWB_LINE_KEYS.map((k) => [k, (l[k] ?? "").trim()])) as unknown as AwbLine)
     .filter((l) => AWB_LINE_KEYS.some((k) => l[k]));
   return out;
 }
@@ -329,6 +339,8 @@ export interface AwbShipmentColumns {
   destination?: string | null;
   country?: string | null;
   carrierPicklist?: string | null;
+  shipperId?: string | null;
+  consigneeId?: string | null;
   grossWeight?: number | null;
   chargeableWeight?: number | null;
 }
@@ -380,6 +392,16 @@ export function awbShipmentUpdate(kind: AwbKind, initial: AwbFormValues, edited:
   for (const [key, column, label] of COLUMN_FIELDS) {
     if (!changed(key)) continue;
     out.columns[column] = orNull(edited[key]);
+    out.saved.push(label);
+  }
+  for (const [key, column, label] of [
+    ["shipperId", "shipperId", "Shipper (client)"],
+    ["consigneeId", "consigneeId", "Consignee (client)"],
+  ] as const) {
+    if (!changed(key)) continue;
+    const id = edited[key].trim();
+    if (id && !/^[0-9a-f]{24}$/i.test(id)) continue;
+    out.columns[column] = id || null;
     out.saved.push(label);
   }
   for (const [key, field, label] of ZOHO_FIELDS) {

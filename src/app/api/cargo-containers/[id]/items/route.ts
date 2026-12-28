@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { dollarsToCents } from "@/lib/money";
+import { logActivity, shipmentRef, snapshotChanges } from "@/lib/activity";
 
 const createItemSchema = z.object({
   description: z.string().nullish(),
@@ -23,9 +24,9 @@ const createItemSchema = z.object({
 /** POST /api/cargo-containers/[id]/items — create a new CargoItem under this container. */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("cargo.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -65,6 +66,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       vehicleTitle: data.vehicleTitle ?? undefined,
       vehicleState: data.vehicleState ?? undefined,
     },
+  });
+
+  const ref = await shipmentRef(container.shipmentId);
+  await logActivity({
+    module: "cargo",
+    action: "created",
+    ...ref,
+    summary: `Added a cargo item to shipment ${ref.recordLabel ?? ""}`.trim(),
+    changes: snapshotChanges(item as unknown as Record<string, unknown>, ["containerId"]),
   });
 
   return NextResponse.json({ data: item }, { status: 201 });

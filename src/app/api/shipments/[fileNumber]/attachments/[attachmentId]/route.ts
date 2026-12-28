@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
 import { downloadTicketAttachment } from "@/lib/zohoDeskApi";
 
@@ -15,9 +15,9 @@ export async function GET(
   { params }: { params: Promise<{ fileNumber: string; attachmentId: string }> }
 ) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("documents.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber, attachmentId } = await params;

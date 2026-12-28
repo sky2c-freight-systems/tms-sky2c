@@ -10,6 +10,7 @@ import ClientForm, {
   clientFormValuesToPatchBody,
   type ClientFormValues,
 } from "@/components/ClientForm";
+import ClientContacts from "@/components/ClientContacts";
 
 interface LookupOption {
   value: string;
@@ -28,6 +29,7 @@ export default function ClientDetailPage() {
   const [notFound, setNotFound] = useState(false);
   const [clientTypeOptions, setClientTypeOptions] = useState<LookupOption[]>([]);
   const [clientIdLabel, setClientIdLabel] = useState<string | null>(null);
+  const [isAccount, setIsAccount] = useState(false);
 
   useEffect(() => {
     fetch("/api/lookups?category=CLIENT_TYPE")
@@ -51,6 +53,7 @@ export default function ClientDetailPage() {
         const client = await res.json();
         if (!cancelled) {
           setValues(clientToFormValues(client));
+          setIsAccount(!!client.isCustomer);
           setClientIdLabel(client.clientId);
         }
       } catch (err) {
@@ -97,6 +100,7 @@ export default function ClientDetailPage() {
         }
         const client = await res.json();
         setValues(clientToFormValues(client));
+        setIsAccount(!!client.isCustomer);
         setClientIdLabel(client.clientId);
       }
     } catch (err) {
@@ -149,6 +153,7 @@ export default function ClientDetailPage() {
           </div>
         </form>
       )}
+      {!isNew && !loading && isAccount && <ClientContacts clientId={params.id} clientName={values.name} />}
     </div>
   );
 }

@@ -30,6 +30,8 @@ import { mapZohoStatusToShipmentStatus } from "@/lib/zohoStatusMap";
 import { recordStatusChange } from "@/lib/tracking";
 import { zohoCfToSectionData } from "@/lib/shipmentZohoSections";
 import { asZohoFields, zohoCfToLayoutFields } from "@/lib/shipmentLayoutFields";
+import { diffChanges, labelClientRefs, logActivity, ZOHO_ACTOR } from "@/lib/activity";
+import { ensureCommodity } from "@/lib/commodities";
 
 /**
  * Zoho Desk "Ticket_Update" webhook. Same body shape as ticket-created plus a
@@ -246,6 +248,7 @@ export async function POST(request: Request) {
     ]);
     // A child keeps the parent's account — its own contact is a department mailbox.
     if (account && !isChild) updateData.accountId = account.id;
+    if (account && !isChild && shipment.contactId && shipment.accountId !== account.id) updateData.contactId = null;
     // Zoho is the source of truth: an empty Pickup Location / Destination Address clears the
     // party rather than keeping one set the old way from a port code.
     updateData.shipperId = shipper?.id ?? null;
@@ -255,6 +258,25 @@ export async function POST(request: Request) {
       where: { fileNumber: syncRow.fileNumber },
       data: updateData,
     });
+    await ensureCommodity(updatedShipment.cargoDescription, "Zoho Desk");
+    const zohoChanges = await labelClientRefs(
+      diffChanges(shipment as unknown as Record<string, unknown>, updateData as Record<string, unknown>, ["updatedBy"]),
+    );
+    if (zohoChanges.length > 0) {
+      const statusChanged = shipment.status !== updatedShipment.status;
+      await logActivity({
+        module: "shipment",
+        action: statusChanged ? "status_changed" : "updated",
+        recordId: updatedShipment.id,
+        recordLabel: updatedShipment.fileNumber,
+        summary: statusChanged
+          ? `Zoho changed shipment ${updatedShipment.fileNumber} status from ${shipment.status} to ${updatedShipment.status}`
+          : `Zoho updated shipment ${updatedShipment.fileNumber}`,
+        changes: zohoChanges,
+        detail: { zohoTicketId },
+        actor: ZOHO_ACTOR,
+      });
+    }
     // Refresh the Pickup BOL when the auto-generate setting is on (after the response).
     after(() => autoGeneratePickupBol(updatedShipment.id));
 

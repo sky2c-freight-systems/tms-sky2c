@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { verifyOtpChallenge, normalizeEmail, normalizePhone } from "@/lib/otp";
 import { getCustomerSession } from "@/lib/customerSession";
 import { findCustomerAccountByContact } from "@/lib/customerAccount";
+import { logActivity } from "@/lib/activity";
 
 const bodySchema = z
   .object({
@@ -41,6 +42,15 @@ export async function POST(request: Request) {
   session.clientId = account.clientId;
   session.email = account.email;
   await session.save();
+  await logActivity({
+    module: "customer",
+    action: "signed_in",
+    recordType: "client",
+    recordId: account.clientId,
+    recordLabel: client?.name ?? null,
+    summary: `Customer ${account.email ?? contact} signed in to the portal${client ? ` (${client.name})` : ""}`,
+    actor: { type: "customer", id: account.id, name: account.email ?? contact, email: account.email ?? null },
+  });
 
   return NextResponse.json({ data: { clientName: client?.name ?? null } });
 }

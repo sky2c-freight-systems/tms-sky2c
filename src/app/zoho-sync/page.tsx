@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { buildZohoTicketUrl } from "@/lib/zohoTicketUrl";
+import { pageAccessDenied } from "@/lib/pageAccess";
 
 // Without this, Next tries to statically prerender this page at `next build` time
 // (no cookies()/searchParams usage to opt it out automatically) - during the Docker
@@ -19,6 +20,8 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default async function ZohoSyncPage() {
+  const denied = await pageAccessDenied("zoho.view");
+  if (denied) return denied;
   const rows = await prisma.zohoSync.findMany({
     orderBy: { createdAt: "desc" },
     take: 100,

@@ -72,6 +72,22 @@ describe("awbShipmentUpdate", () => {
   });
 });
 
+describe("awbShipmentUpdate clients", () => {
+  const initial = buildHawbData({ ...shipment, shipperId: "aaaaaaaaaaaaaaaaaaaaaaaa", consigneeId: null } as unknown as DomesticWarehouseShipment, null, codes, now);
+
+  it("saves a newly picked shipper or consignee client", () => {
+    expect(initial.shipperId).toBe("aaaaaaaaaaaaaaaaaaaaaaaa");
+    const u = awbShipmentUpdate("hawb", initial, { ...initial, shipperId: "bbbbbbbbbbbbbbbbbbbbbbbb", consigneeId: "cccccccccccccccccccccccc", shipperCode: "NEW1" });
+    expect(u.columns).toEqual({ shipperId: "bbbbbbbbbbbbbbbbbbbbbbbb", consigneeId: "cccccccccccccccccccccccc" });
+    expect(u.saved).toEqual(["Shipper (client)", "Consignee (client)"]);
+  });
+
+  it("clears a removed client and ignores an id that isn't an ObjectId", () => {
+    expect(awbShipmentUpdate("hawb", initial, { ...initial, shipperId: "" }).columns).toEqual({ shipperId: null });
+    expect(awbShipmentUpdate("hawb", initial, { ...initial, consigneeId: "x" }).saved).toEqual([]);
+  });
+});
+
 describe("normalizeAwbForm", () => {
   it("trims values and drops empty cargo rows", () => {
     const d = buildHawbData(shipment, "Ayush", codes, now);

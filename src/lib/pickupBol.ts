@@ -4,6 +4,7 @@ import { LAYOUT_GROUPS } from "@/lib/zohoLayouts";
 import { buildPickupBolData, hashPickupBolData, missingPickupBolFields } from "@/lib/pdf/pickupBolData";
 import { pickupBol } from "@/lib/pdf/templates/pickupBol";
 import { renderHtmlToPdf } from "@/lib/pdf/renderToPdf";
+import { logActivity, SYSTEM_ACTOR } from "@/lib/activity";
 
 /**
  * Pickup Bill of Lading for Dispatch shipments: generated on demand ("Generate BOL") or
@@ -92,12 +93,23 @@ async function saveBol(
   userId?: string
 ) {
   const pdf = await renderHtmlToPdf(pickupBol(rendered.data));
+  const fileName = fileNameFor(rendered.data.reference);
+  await logActivity({
+    module: "document",
+    action: "generated",
+    recordType: "shipment",
+    recordId: shipment.id,
+    recordLabel: shipment.fileNumber,
+    summary: `${source === "MANUAL" ? "Generated" : "Automatically refreshed"} the pickup BOL for shipment ${shipment.fileNumber}`,
+    detail: { fileName, source },
+    actor: source === "MANUAL" ? undefined : SYSTEM_ACTOR,
+  });
   return prisma.generatedDocument.create({
     data: {
       shipmentId: shipment.id,
       fileNumber: shipment.fileNumber,
       docType: PICKUP_BOL_DOC_TYPE,
-      fileName: fileNameFor(rendered.data.reference),
+      fileName,
       pdf: new Uint8Array(pdf),
       dataHash: rendered.hash,
       source,

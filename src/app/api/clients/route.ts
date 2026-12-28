@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { createClient, ROLE_FLAG_FIELD, type ClientRole } from "@/lib/clientService";
 import { dollarsToCents } from "@/lib/money";
 import { escapeRegex } from "@/lib/mongoText";
+import { logActivity, snapshotChanges } from "@/lib/activity";
 
 const ROLE_VALUES: [ClientRole, ...ClientRole[]] = [
   "SHIPPER",
@@ -27,9 +28,9 @@ function isClientRole(value: string | null): value is ClientRole {
  */
 export async function GET(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission(null);
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { searchParams } = new URL(request.url);
@@ -99,9 +100,9 @@ const createClientSchema = z.object({
  */
 export async function POST(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("clients.create");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const body = await request.json().catch(() => null);
@@ -151,6 +152,15 @@ export async function POST(request: Request) {
   const finalClient = data.isVendor
     ? await prisma.client.update({ where: { id: client.id }, data: { isVendor: true } })
     : client;
+
+  await logActivity({
+    module: "client",
+    action: "created",
+    recordId: finalClient.id,
+    recordLabel: `${finalClient.clientId} · ${finalClient.name}`,
+    summary: `Created client ${finalClient.name}`,
+    changes: snapshotChanges(finalClient as unknown as Record<string, unknown>, ["clientId", "legacyIds", "isActive"]),
+  });
 
   return NextResponse.json(finalClient, { status: 201 });
 }

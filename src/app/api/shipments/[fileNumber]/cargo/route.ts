@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
+import { logActivity } from "@/lib/activity";
 
 /** GET /api/shipments/[fileNumber]/cargo — list this shipment's CargoContainers with nested items. */
 export async function GET(_request: Request, { params }: { params: Promise<{ fileNumber: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("cargo.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber } = await params;
@@ -42,9 +43,9 @@ const createContainerSchema = z.object({
 /** POST /api/shipments/[fileNumber]/cargo — create a new CargoContainer under this shipment. */
 export async function POST(request: Request, { params }: { params: Promise<{ fileNumber: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("cargo.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { fileNumber } = await params;
@@ -75,6 +76,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ fil
       vgmWeight: data.vgmWeight ?? undefined,
     },
     include: { items: true },
+  });
+  await logActivity({
+    module: "cargo",
+    action: "created",
+    recordType: "shipment",
+    recordId: shipment.id,
+    recordLabel: shipment.fileNumber,
+    summary: `Added container ${container.containerNumber ?? ""} to shipment ${shipment.fileNumber}`.replace(/\s+/g, " "),
   });
 
   return NextResponse.json({ data: container }, { status: 201 });

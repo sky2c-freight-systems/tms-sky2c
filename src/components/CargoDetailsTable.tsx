@@ -20,6 +20,9 @@ export default function CargoDetailsTable({
   chargeableWeight,
   commodity,
   stackable,
+  hsCodes = [],
+  onHsCodesChange,
+  disabled,
 }: {
   palletsDimensions: string;
   grossWeight: string;
@@ -27,6 +30,9 @@ export default function CargoDetailsTable({
   chargeableWeight: string;
   commodity: string;
   stackable: string;
+  hsCodes?: string[];
+  onHsCodesChange?: (codes: string[]) => void;
+  disabled?: boolean;
 }) {
   if (!palletsDimensions.trim()) return null;
 
@@ -40,6 +46,13 @@ export default function CargoDetailsTable({
   const tags = stackable.split(";").map((s) => s.trim()).filter(Boolean);
   const th = "px-2 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500";
   const td = "px-2 py-1.5 align-top";
+  const setHsCode = (index: number, value: string) => {
+    if (!onHsCodesChange) return;
+    const next = table.rows.map((_, i) => hsCodes[i] ?? "");
+    next[index] = value.replace(/[^0-9A-Za-z.\-\s]/g, "").slice(0, 20);
+    while (next.length > 0 && !next[next.length - 1].trim()) next.pop();
+    onHsCodesChange(next);
+  };
 
   return (
     <div className="col-span-full space-y-2" data-testid="cargo-details-table">
@@ -57,7 +70,7 @@ export default function CargoDetailsTable({
         </p>
       ) : (
         <div className="overflow-x-auto rounded border border-zinc-200">
-          <table className="w-full min-w-[720px] border-collapse text-xs">
+          <table className="w-full min-w-[840px] border-collapse text-xs">
             <thead className="bg-zinc-50">
               <tr className="border-b border-zinc-200">
                 <th className={th}>#</th>
@@ -67,6 +80,7 @@ export default function CargoDetailsTable({
                 <th className={`${th} text-right`}>Volumetric ({unit})</th>
                 <th className={`${th} text-right`}>Chargeable ({unit})</th>
                 <th className={th}>Commodity</th>
+                <th className={th}>HS Code</th>
                 <th className={th}>Stackable</th>
               </tr>
             </thead>
@@ -85,6 +99,21 @@ export default function CargoDetailsTable({
                     <span className="line-clamp-2" title={commodity}>
                       {commodity || "—"}
                     </span>
+                  </td>
+                  <td className={`${td} w-32`}>
+                    {onHsCodesChange ? (
+                      <input
+                        className="ui-input h-7 w-full min-w-[7rem] px-1.5 py-0.5 font-mono text-xs"
+                        value={hsCodes[i] ?? ""}
+                        onChange={(e) => setHsCode(i, e.target.value)}
+                        placeholder="e.g. 8413.91"
+                        maxLength={20}
+                        disabled={disabled}
+                        aria-label={`HS Code for line ${i + 1}`}
+                      />
+                    ) : (
+                      <span className="font-mono">{hsCodes[i] || "—"}</span>
+                    )}
                   </td>
                   <td className={td}>
                     {tags.length ? (
@@ -115,7 +144,7 @@ export default function CargoDetailsTable({
                 </td>
                 <td className={`${td} text-right tabular-nums`}>{fmt(table.totals.volumetricWeight)}</td>
                 <td className={`${td} text-right tabular-nums`}>{fmt(table.totals.chargeableWeight)}</td>
-                <td className={td} colSpan={2} />
+                <td className={td} colSpan={3} />
               </tr>
             </tfoot>
           </table>

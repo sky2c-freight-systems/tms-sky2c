@@ -4,30 +4,33 @@ import Link from "next/link";
 import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
+import type { ClientAccess } from "@/components/AccessProvider";
+import { hasPermission, type Permission } from "@/lib/permissions";
 
-const LINKS = [
-  { href: "/shipments", label: "Shipments" },
-  { href: "/quotes", label: "Quotes" },
-  { href: "/invoices", label: "Invoices" },
-  { href: "/clients", label: "Clients" },
-  { href: "/locations", label: "Locations" },
-  { href: "/lookups", label: "Lookups" },
-  { href: "/quickbooks", label: "QuickBooks" },
-  { href: "/zoho-sync", label: "Zoho Sync" },
-  { href: "/aes-audit", label: "AES Audit" },
-  { href: "/aes-test", label: "AES Tests" },
-  { href: "/freight-desk", label: "Freight Desk" },
+const LINKS: { href: string; label: string; permission: Permission }[] = [
+  { href: "/shipments", label: "Shipments", permission: "shipments.view" },
+  { href: "/quotes", label: "Quotes", permission: "quotes.view" },
+  { href: "/invoices", label: "Invoices", permission: "invoices.view" },
+  { href: "/clients", label: "Clients", permission: "clients.view" },
+  { href: "/locations", label: "Locations", permission: "locations.view" },
+  { href: "/lookups", label: "Lookups", permission: "lookups.view" },
+  { href: "/quickbooks", label: "QuickBooks", permission: "quickbooks.view" },
+  { href: "/aes-test", label: "AES Tests", permission: "aes.file" },
+  { href: "/freight-desk", label: "Freight Desk", permission: "freightDesk.view" },
 ];
 
-export default function NavLinks() {
+export default function NavLinks({ access }: { access: ClientAccess | null }) {
   const pathname = usePathname();
+  const links = LINKS.filter((link) => !access || hasPermission(access, link.permission));
   const [open, setOpen] = useState(false);
-  const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+  const isActive = (href: string) => {
+    return pathname === href || pathname.startsWith(`${href}/`);
+  };
 
   return (
     <>
       <nav className="hidden items-center gap-0.5 xl:flex">
-        {LINKS.map((link) => {
+        {links.map((link) => {
           const active = isActive(link.href);
           return (
             <Link
@@ -56,7 +59,7 @@ export default function NavLinks() {
 
       {open && (
         <nav className="absolute inset-x-0 top-full grid grid-cols-2 gap-1 border-b border-navy-dark bg-navy p-3 shadow-lg sm:grid-cols-3 md:grid-cols-4 xl:hidden">
-          {LINKS.map((link) => {
+          {links.map((link) => {
             const active = isActive(link.href);
             return (
               <Link

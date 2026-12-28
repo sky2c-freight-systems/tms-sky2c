@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { dollarsToCents } from "@/lib/money";
 import { QUOTE_STATUS_VALUES } from "@/lib/quoteAccessorials";
+import { diffChanges, labelClientRefs, logActivity } from "@/lib/activity";
 
 const INCOTERMS_VALUES = ["CFR", "CIF", "CIP", "CPT", "DAP", "DAT", "DDP", "EXW", "FAS", "FCA", "FOB"] as const;
 
@@ -17,9 +18,9 @@ function parseDate(value: string | null | undefined): Date | null {
 /** GET /api/quotes/[id] — single quote by id. */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quotes.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -81,9 +82,9 @@ const updateQuoteSchema = z.object({
 /** PATCH /api/quotes/[id] — partial update. `quoteNumber` can never be changed here. */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quotes.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -157,5 +158,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
 
   const quote = await prisma.domesticWarehouseQuote.update({ where: { id }, data: update });
+  const statusChanged = existing.status !== quote.status;
+  await logActivity({
+    module: "quote",
+    action: statusChanged ? "status_changed" : "updated",
+    recordId: quote.id,
+    recordLabel: String(quote.quoteNumber),
+    summary: statusChanged ? `Changed quote ${quote.quoteNumber} status from ${existing.status} to ${quote.status}` : `Edited quote ${quote.quoteNumber}`,
+    changes: await labelClientRefs(diffChanges(existing as unknown as Record<string, unknown>, update as Record<string, unknown>)),
+  });
   return NextResponse.json(quote);
 }

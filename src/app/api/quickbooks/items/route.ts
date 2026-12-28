@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { listActiveQboItems } from "@/lib/qbo";
 
 /** Lists active QBO Products/Services, for the /quickbooks/charge-codes item picker. */
 export async function GET() {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("quickbooks.view");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   try {

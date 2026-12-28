@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
+import { diffChanges, logActivity } from "@/lib/activity";
 
 /** GET /api/locations/[id] — single location by id. */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission(null);
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -31,9 +32,9 @@ const updateLocationSchema = z.object({
 /** PATCH /api/locations/[id] — partial update. */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("locations.edit");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { id } = await params;
@@ -59,6 +60,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       country: data.country,
       isActive: data.isActive,
     },
+  });
+  await logActivity({
+    module: "location",
+    action: "updated",
+    recordId: location.id,
+    recordLabel: location.name,
+    summary: `Edited location ${location.name}`,
+    changes: diffChanges(existing as unknown as Record<string, unknown>, data as Record<string, unknown>),
   });
 
   return NextResponse.json(location);

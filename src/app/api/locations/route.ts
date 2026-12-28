@@ -2,15 +2,16 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { accessErrorResponse, requirePermission } from "@/lib/access";
 import { escapeRegex } from "@/lib/mongoText";
+import { logActivity, snapshotChanges } from "@/lib/activity";
 
 /** GET /api/locations?q=&isActive=&page=&pageSize= — full list for the /locations admin page. */
 export async function GET(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission(null);
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const { searchParams } = new URL(request.url);
@@ -55,9 +56,9 @@ const createLocationSchema = z.object({
 /** POST /api/locations — create a new Location row. */
 export async function POST(request: Request) {
   try {
-    await requireSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
+    await requirePermission("locations.create");
+  } catch (err) {
+    return accessErrorResponse(err);
   }
 
   const body = await request.json().catch(() => null);
@@ -76,6 +77,15 @@ export async function POST(request: Request) {
       country: data.country ?? undefined,
       isActive: true,
     },
+  });
+
+  await logActivity({
+    module: "location",
+    action: "created",
+    recordId: location.id,
+    recordLabel: location.name,
+    summary: `Created location ${location.name}`,
+    changes: snapshotChanges(location as unknown as Record<string, unknown>, []),
   });
 
   return NextResponse.json(location, { status: 201 });
