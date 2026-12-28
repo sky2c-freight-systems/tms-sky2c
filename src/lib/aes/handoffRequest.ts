@@ -1,4 +1,4 @@
-import type { AesHandoff } from "@/lib/aes/aesHandoff";
+import type { HandoffWithFiling, FilingSend } from "@/lib/aes/aesFiling";
 import { testFillFields } from "@/lib/aes/testFill";
 import {
   createHandoff,
@@ -20,10 +20,12 @@ export interface HandoffRequestBody {
   expectedHash?: unknown;
   prodAcknowledged?: unknown;
   testFill?: unknown;
+  fileAnyway?: unknown;
 }
 
 export interface HandoffDeps {
-  buildHandoff: (fileNumber: string, nonce: string) => Promise<AesHandoff | null>;
+  buildHandoff: (fileNumber: string, nonce: string) => Promise<HandoffWithFiling | null>;
+  recordFilingSend?: (handoff: HandoffWithFiling, send: FilingSend) => Promise<void>;
   createHandoff?: (input: HandoffInput) => Promise<{ submissionId: string }>;
   recordBlocked?: (input: BlockedInput) => Promise<void>;
   newNonce?: () => string;
@@ -43,6 +45,7 @@ const USER_MESSAGE: Record<string, string> = {
   noFilerId: "Status checks aren't set up yet. Ask your administrator.",
   stale: "This shipment was changed after you opened this page. Reload the page, check the details, then try again.",
   testFillLive: "Test values can only be sent to CBP's test environment.",
+  notRequired: "No AES filing is needed for this shipment: no Schedule B number is over $2,500. Choose Open in AESDirect anyway to send it.",
 };
 const HASH = /^[a-f0-9]{64}$/;
 
@@ -60,6 +63,7 @@ export async function processHandoffRequest(
   const expectedHash = typeof body.expectedHash === "string" ? body.expectedHash : "";
   const prodAcknowledged = body.prodAcknowledged === true;
   const testFill = kind === "FILING" && body.testFill === true;
+  const fileAnyway = body.fileAnyway === true;
   if (!FILE_NUMBER.test(fileNumber) || !kind || (kind === "FILING" && (!action || !HASH.test(expectedHash)))) {
     return { status: 400, body: { error: "Something went wrong. Reload the page and try again." } };
   }
@@ -102,10 +106,16 @@ export async function processHandoffRequest(
     });
   }
 
+  const requirement = handoff.requirement;
+  if (kind === "FILING" && !testFill && !fileAnyway && requirement && requirement.decided && !requirement.required) {
+    return blocked("notRequired", `No filing needed (${requirement.exemption ?? "value $2,500 or less"}); "anyway" not chosen.`, "HANDOFF_BLOCKED", {
+      totalValueUsd: String(requirement.totalValueUsd),
+    });
+  }
   const test = testFill ? testFillFields(mapping, deps.now?.() ?? new Date()) : null;
   const filingFields = test ? test.fields : mapping.fields;
   const fields: Record<string, string> =
-    kind === "FILING" ? { ...filingFields, FAC: action as string } : { ...(handoff.inquiry as NonNullable<AesHandoff["inquiry"]>).fields };
+    kind === "FILING" ? { ...filingFields, FAC: action as string } : { ...(handoff.inquiry as NonNullable<HandoffWithFiling["inquiry"]>).fields };
   const filingHash = test ? fieldsHash(test.fields) : handoff.fieldsHash;
   const testNote = test && test.filled.length ? ` with ${test.filled.length} test value${test.filled.length === 1 ? "" : "s"}` : "";
   const targetUrl = kind === "FILING" ? config.filingUrl : config.inquiryUrl;
@@ -142,11 +152,27 @@ export async function processHandoffRequest(
         lineCount: mapping.lineCount,
         payloadHash: kind === "FILING" ? filingHash : null,
         ...(test ? { testValues: test.filled.map((t) => `${t.code}=${t.value}`) } : {}),
+        ...(kind === "FILING" && handoff.editedCount ? { editedOnAesPage: (handoff.edited ?? []).map((e) => e.code) } : {}),
+        ...(kind === "FILING" && fileAnyway && requirement && requirement.decided && !requirement.required ? { fileAnyway: true } : {}),
         targetUrl,
         ...(env === "production" ? { prodAcknowledged } : {}),
         ...(kind === "INQUIRY" ? { returnsToTms: !!handoff.inquiry?.returnsToTms } : {}),
       },
     });
+    if (kind === "FILING" && deps.recordFilingSend) {
+      try {
+        await deps.recordFilingSend(handoff, {
+          submissionId,
+          action: action as "A" | "R",
+          fields,
+          payloadHash: filingHash,
+          testValues: test && test.filled.length ? test.filled.map((t) => `${t.code}=${t.value}`) : null,
+          actor,
+        });
+      } catch (err) {
+        console.error("[aes-filing] could not record the filing in AesFiling; the hand-off itself is recorded", fileNumber, err);
+      }
+    }
     return {
       status: 200,
       body: { kind, targetUrl, method: kind === "FILING" ? "POST" : "GET", fields, submissionId },

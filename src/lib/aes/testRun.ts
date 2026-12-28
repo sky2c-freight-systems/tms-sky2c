@@ -1,6 +1,7 @@
 import type { ShipmentStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { buildAesHandoff } from "@/lib/aes/aesHandoff";
+import { buildEffectiveHandoff } from "@/lib/aes/aesFiling";
 import { getShipmentAudit } from "@/lib/aes/audit";
 import { decodeSta, summarizeAesStatus } from "@/lib/aes/aesStatus";
 import type { TestRunItem } from "@/lib/aes/testRunView";
@@ -9,7 +10,7 @@ export const TEST_RUN_LAYOUTS = ["Via Warehouse", "Direct to Port"];
 export const TEST_RUN_MAX_FILES = 25;
 
 export async function loadTestRunItem(fileNumber: string, opts: { userEmail: string | null | undefined; baseUrl: string }): Promise<TestRunItem> {
-  const handoff = await buildAesHandoff(fileNumber, opts);
+  const handoff = await buildEffectiveHandoff(() => buildAesHandoff(fileNumber, opts));
   if (!handoff) {
     return { fileNumber, found: false, fieldsHash: "", missing: 0, lineCount: 0, destination: "", label: null, sta: null, itn: null, returnedAt: null, lastFiledAt: null, pendingInquiryAt: null };
   }

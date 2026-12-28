@@ -83,3 +83,67 @@ describe("test values on a filing", () => {
     expect(blocked[0].summary).toMatch(/refused/);
   });
 });
+
+describe("no filing needed ($2,500 rule)", () => {
+  const notNeeded = { decided: true, required: false, exemption: "NOEEI 30.37(a)", totalValueUsd: 1200, groups: [], reasons: [], undecidedReason: null };
+
+  function runWith(body: Record<string, unknown>, extra: Record<string, unknown>, recordFilingSend?: (h: unknown, s: unknown) => Promise<void>) {
+    const created: HandoffInput[] = [];
+    const blocked: BlockedInput[] = [];
+    const h = { ...handoff("cert"), ...extra };
+    const result = processHandoffRequest({ fileNumber: "101063720", kind: "FILING", action: "A", expectedHash: h.fieldsHash, ...body }, ACTOR, META, {
+      buildHandoff: async () => h,
+      createHandoff: async (input) => {
+        created.push(input);
+        return { submissionId: "sub1" };
+      },
+      recordBlocked: async (input) => {
+        blocked.push(input);
+      },
+      ...(recordFilingSend ? { recordFilingSend } : {}),
+      newNonce: () => "nonce",
+      now: () => new Date(Date.UTC(2026, 11, 12)),
+    });
+    return { result, created, blocked };
+  }
+
+  it("refuses to send and records why when no filing is needed", async () => {
+    const { result, created, blocked } = runWith({}, { requirement: notNeeded });
+    const r = await result;
+    expect(r).toMatchObject({ status: 409, body: { reason: "notRequired" } });
+    expect(created).toHaveLength(0);
+    expect(blocked[0].type).toBe("HANDOFF_BLOCKED");
+  });
+
+  it("sends when File anyway is chosen, and notes it", async () => {
+    const { result, created } = runWith({ fileAnyway: true }, { requirement: notNeeded });
+    expect((await result).status).toBe(200);
+    expect(JSON.stringify(created[0].detail)).toContain("fileAnyway");
+  });
+
+  it("never blocks test-value filings, so the AES Tests page and monkey work as before", async () => {
+    const { result } = runWith({ testFill: true }, { requirement: notNeeded });
+    expect((await result).status).toBe(200);
+  });
+
+  it("sends as today when a filing is needed or the rule can't decide", async () => {
+    expect((await runWith({}, { requirement: { ...notNeeded, required: true, exemption: null } }).result).status).toBe(200);
+    expect((await runWith({}, { requirement: { ...notNeeded, decided: false, required: true } }).result).status).toBe(200);
+  });
+
+  it("records the send in AesFiling, and still sends if that record fails", async () => {
+    const seen: unknown[] = [];
+    const ok = runWith({}, {}, async (_h, s) => {
+      seen.push(s);
+    });
+    expect((await ok.result).status).toBe(200);
+    expect(seen[0]).toMatchObject({ submissionId: "sub1", action: "A" });
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failing = runWith({}, {}, async () => {
+      throw new Error("db down");
+    });
+    expect((await failing.result).status).toBe(200);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+});
