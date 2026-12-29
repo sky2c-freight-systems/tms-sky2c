@@ -6,6 +6,7 @@ import { awbShipmentUpdate, buildHawbData, formatMasterAwb, normalizeAwbForm, ty
 import { hawb } from "@/lib/pdf/templates/hawb";
 import { renderHtmlToPdf } from "@/lib/pdf/renderToPdf";
 import { logActivity } from "@/lib/activity";
+import { applyBookingToAwb, pickBooking, type AwbBooking } from "@/lib/pdf/awbBooking";
 
 export const HAWB_DOC_TYPE = "hawb";
 export const MAWB_DOC_TYPE = "mawb";
@@ -19,22 +20,62 @@ export function isAirOpsShipment(s: Pick<DomesticWarehouseShipment, "zohoDepartm
   return !!s.zohoLayoutName && AIR_OPS_LAYOUT_NAMES.has(s.zohoLayoutName);
 }
 
-async function baseData(kind: AwbKind, shipment: DomesticWarehouseShipment, signedBy: string | null): Promise<AwbFormValues> {
+export async function loadAwbBooking(shipment: DomesticWarehouseShipment): Promise<AwbBooking | null> {
+  try {
+    const children = await prisma.domesticWarehouseShipment.findMany({
+      where: { parentId: shipment.id },
+      select: { fileNumber: true, zohoTicketId: true },
+    });
+    const fileByTicket = new Map<string, { fileNumber: string; own: boolean }>();
+    if (shipment.zohoTicketId) fileByTicket.set(shipment.zohoTicketId, { fileNumber: shipment.fileNumber, own: true });
+    for (const c of children) if (c.zohoTicketId) fileByTicket.set(c.zohoTicketId, { fileNumber: c.fileNumber, own: false });
+    if (fileByTicket.size === 0) return null;
+    const rows = await prisma.zohoSync.findMany({
+      where: { zohoTicketId: { in: [...fileByTicket.keys()] } },
+      select: { zohoTicketId: true, zohoTicketNumber: true, rawPayload: true, updatedAt: true },
+    });
+    return pickBooking(
+      rows.map((r) => ({
+        zohoTicketId: r.zohoTicketId,
+        zohoTicketNumber: r.zohoTicketNumber,
+        fileNumber: fileByTicket.get(r.zohoTicketId)?.fileNumber ?? "",
+        own: fileByTicket.get(r.zohoTicketId)?.own ?? false,
+        rawPayload: r.rawPayload,
+        receivedAt: r.updatedAt,
+      }))
+    );
+  } catch (err) {
+    console.warn(`[awb] could not read the Zoho booking for ${shipment.fileNumber}:`, err);
+    return null;
+  }
+}
+
+async function baseData(
+  kind: AwbKind,
+  shipment: DomesticWarehouseShipment,
+  signedBy: string | null
+): Promise<{ form: AwbFormValues; booking: AwbBooking | null }> {
   const ids = [shipment.shipperId, shipment.consigneeId].filter((id): id is string => !!id);
-  const clients = ids.length
-    ? await prisma.client.findMany({ where: { id: { in: ids } }, select: { id: true, clientId: true } })
-    : [];
+  const [clients, booking] = await Promise.all([
+    ids.length ? prisma.client.findMany({ where: { id: { in: ids } }, select: { id: true, clientId: true } }) : Promise.resolve([]),
+    loadAwbBooking(shipment),
+  ]);
   const clientIdOf = (id: string | null) => clients.find((c) => c.id === id)?.clientId ?? null;
-  return buildHawbData(
+  const form = buildHawbData(
     shipment,
     signedBy,
     { shipperCode: clientIdOf(shipment.shipperId), consigneeCode: clientIdOf(shipment.consigneeId) },
     new Date(),
     kind
   );
+  return { form: applyBookingToAwb(form, booking), booking };
 }
 
-export async function awbFormDefaults(kind: AwbKind, shipment: DomesticWarehouseShipment, signedBy: string | null): Promise<AwbFormValues> {
+export async function awbFormDefaults(
+  kind: AwbKind,
+  shipment: DomesticWarehouseShipment,
+  signedBy: string | null
+): Promise<{ form: AwbFormValues; booking: AwbBooking | null }> {
   return baseData(kind, shipment, signedBy);
 }
 
@@ -45,7 +86,7 @@ export async function generateAwb(
   userId?: string,
   form?: AwbFormValues
 ) {
-  const initial = await baseData(kind, shipment, signedBy);
+  const { form: initial } = await baseData(kind, shipment, signedBy);
   const data = form ? normalizeAwbForm(form) : initial;
   const update = form ? awbShipmentUpdate(kind, initial, data) : null;
   if (update) {

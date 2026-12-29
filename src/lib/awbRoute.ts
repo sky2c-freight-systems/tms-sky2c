@@ -29,8 +29,8 @@ export async function awbList(kind: AwbKind, fileNumber: string) {
   const shipment = await prisma.domesticWarehouseShipment.findUnique({ where: { fileNumber } });
   if (!shipment) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const signedBy = s.displayName ?? s.email ?? null;
-  const [data, form] = await Promise.all([listAwbs(kind, shipment.id), awbFormDefaults(kind, shipment, signedBy)]);
-  return NextResponse.json({ data, form });
+  const [data, { form, booking }] = await Promise.all([listAwbs(kind, shipment.id), awbFormDefaults(kind, shipment, signedBy)]);
+  return NextResponse.json({ data, form, booking });
 }
 
 export async function awbGenerate(kind: AwbKind, request: Request, fileNumber: string) {

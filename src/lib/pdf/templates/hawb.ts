@@ -1,5 +1,6 @@
 import { awbTotals, formatMasterAwb, lineDimensions, type AwbKind, type HawbData } from "@/lib/pdf/hawbData";
 import { escapeHtml } from "@/lib/pdf/templates/shared";
+import { airportCityName, airportCountryName } from "@/lib/pdf/airportNames";
 
 const COPIES = ["ORIGINAL FOR AIRLINE", "ORIGINAL FOR CONSIGNEE", "ORIGINAL FOR SHIPPER"];
 const CARGO_ROWS = 12;
@@ -14,6 +15,11 @@ const CARRIAGE_NOTICE =
 
 function text(value: string): string {
   return escapeHtml(value).replace(/\r?\n/g, "<br/>");
+}
+
+function partyBox(label: string, value: string, code: string): string {
+  return `<div class="party-head"><span class="lbl">${label}</span><div class="party-code"><span class="lbl">${label} Code</span><span class="v">${escapeHtml(code)}</span></div></div>
+        <div class="v party-v">${text(value)}</div>`;
 }
 
 function pc(selected: string): string {
@@ -77,11 +83,7 @@ function facePage(d: HawbData, copy: string, kind: AwbKind): string {
   <table class="grid">
     <colgroup><col style="width:26%"/><col style="width:24%"/><col style="width:50%"/></colgroup>
     <tr>
-      <td class="tall">
-        <span class="lbl">Shipper</span>
-        <div class="v">${text(d.shipper)}</div>
-      </td>
-      <td class="tall"><span class="lbl">Shipper Code</span><div class="v">${escapeHtml(d.shipperCode)}</div></td>
+      <td class="tall" colspan="2">${partyBox("Shipper", d.shipper, d.shipperCode)}</td>
       <td class="tall nopad">
         <div class="awb-head">
           <div class="nn"><span class="lbl">Not Negotiable</span><b>Air Waybill</b><span class="lbl c">Issued by</span></div>
@@ -92,11 +94,7 @@ function facePage(d: HawbData, copy: string, kind: AwbKind): string {
       </td>
     </tr>
     <tr>
-      <td class="tall">
-        <span class="lbl">Consignee</span>
-        <div class="v">${text(d.consignee)}</div>
-      </td>
-      <td class="tall"><span class="lbl">Consignee Code</span><div class="v">${escapeHtml(d.consigneeCode)}</div></td>
+      <td class="tall" colspan="2">${partyBox("Consignee", d.consignee, d.consigneeCode)}</td>
       <td class="tall small">${escapeHtml(CARRIAGE_NOTICE)}</td>
     </tr>
     <tr>
@@ -108,7 +106,7 @@ function facePage(d: HawbData, copy: string, kind: AwbKind): string {
       <td><span class="lbl">Account No.</span><div class="v">${escapeHtml(d.accountNo)}</div></td>
     </tr>
     <tr>
-      <td colspan="2"><span class="lbl">Airport of Departure (Addr. of First Carrier) and Requested Routing</span><div class="v">${escapeHtml(d.departureAirport)}</div></td>
+      <td colspan="2"><span class="lbl">Airport of Departure (Addr. of First Carrier) and Requested Routing</span><div class="v">${escapeHtml(airportCityName(d.departureAirport))}</div></td>
     </tr>
   </table>
 
@@ -129,7 +127,7 @@ function facePage(d: HawbData, copy: string, kind: AwbKind): string {
   </table>
   <table class="grid route">
     <tr>
-      <td style="width:24%"><span class="lbl">Airport of Destination</span><div class="v">${escapeHtml(d.destinationAirport)}</div></td>
+      <td style="width:24%"><span class="lbl">Airport of Destination</span><div class="v">${escapeHtml(airportCityName(d.destinationAirport))}</div></td>
       <td style="width:13%"><span class="lbl">Flight/Date</span><div class="v">${escapeHtml(d.flightDate)}</div></td>
       <td style="width:13%"><span class="lbl">For Carrier Use Only &nbsp; Flight/Date</span><div class="v">${escapeHtml(d.carrierFlightDate)}</div></td>
       <td style="width:14%"><span class="lbl">Amount of Insurance</span><div class="v">${escapeHtml(d.insurance)}</div></td>
@@ -139,7 +137,7 @@ function facePage(d: HawbData, copy: string, kind: AwbKind): string {
     <tr>
       <td colspan="5">
         <div class="licence">
-          <span>These commodities licensed by the U.S. for ultimate destination <b class="v">${escapeHtml(d.destinationCountry)}</b></span>
+          <span>These commodities licensed by the U.S. for ultimate destination <b class="v">${escapeHtml(d.destinationCountry || airportCountryName(d.destinationAirport))}</b></span>
           <span>Diversion contrary to U.S. law prohibited</span>
         </div>
       </td>
@@ -277,6 +275,12 @@ export function hawb(data: HawbData, kind: AwbKind = "hawb"): string {
   table.grid + table.grid tr:first-child td { border-top: 0; }
   td.tall { height: 0.95in; }
   td.nopad { padding: 0; }
+  .party-head { display: flex; justify-content: space-between; margin: -1px -3px 0 -3px; }
+  .party-head > .lbl { padding: 1px 3px; }
+  .party-code { width: 55%; display: flex; align-items: baseline; gap: 8px; padding: 1px 4px 2px; border-left: 0.8px solid #000; border-bottom: 0.8px solid #000; white-space: nowrap; overflow: hidden; }
+  .party-code .lbl { display: inline; font-size: 7pt; }
+  .party-code .v { font-size: 9.5pt; }
+  .party-v { padding: 3px 0 0 8px; }
   .awb-head { display: flex; border-bottom: 0.8px solid #000; }
   .awb-head .nn { padding: 1px 3px; border-right: 0.8px solid #000; width: 30%; }
   .awb-head .nn b { font-size: 9pt; display: block; }

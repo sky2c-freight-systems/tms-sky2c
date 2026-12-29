@@ -16,6 +16,7 @@ import {
   type AwbLine,
   type AwbTextKey,
 } from "@/lib/pdf/hawbData";
+import { bookingDateText, flightDateText, type AwbBooking } from "@/lib/pdf/awbBooking";
 
 interface AwbRow {
   id: string;
@@ -56,6 +57,7 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [rows, setRows] = useState<AwbRow[]>([]);
   const [form, setForm] = useState<AwbFormValues | null>(null);
+  const [booking, setBooking] = useState<AwbBooking | null>(null);
   const [opening, setOpening] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +71,7 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
     if (!res.ok) throw new Error(`Failed to load ${label}`);
     const body = await res.json();
     setRows(body.data);
+    setBooking((body.booking as AwbBooking | null) ?? null);
     return body.form as AwbFormValues;
   }, [base, label]);
 
@@ -302,6 +305,7 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              {booking && <BookingBox booking={booking} />}
               {section(
                 "Parties and air waybill",
                 <>
@@ -519,6 +523,69 @@ export default function AwbPanel({ kind, fileNumber, onSaved }: { kind: AwbKind;
           </form>
         )}
       </dialog>
+    </div>
+  );
+}
+
+function BookingBox({ booking }: { booking: AwbBooking }) {
+  const source = [booking.source.ticketNumber && `ticket #${booking.source.ticketNumber}`, booking.source.fileNumber].filter(Boolean).join(" · ");
+  return (
+    <div className="rounded border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-zinc-700">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="font-semibold uppercase tracking-wide text-sky-800">Booking from Zoho</h4>
+        <span className="text-zinc-500">
+          {source}
+          {booking.status && <> · Status: <span className="font-medium text-zinc-700">{booking.status}</span></>}
+        </span>
+      </div>
+      <p className="mt-0.5 text-zinc-500">Empty boxes below were filled from this booking (routing, flight/date, airports, airline). You can still change them.</p>
+      {booking.legs.length > 0 && (
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full text-left">
+            <thead className="text-zinc-500">
+              <tr>
+                <th className="pr-3 font-medium">Flight</th>
+                <th className="pr-3 font-medium">Route</th>
+                <th className="pr-3 font-medium">Departs</th>
+                <th className="pr-3 font-medium">Arrives</th>
+                <th className="pr-3 font-medium">On AWB</th>
+                <th className="font-medium">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {booking.legs.map((leg, i) => (
+                <tr key={i} className="border-t border-sky-100">
+                  <td className="pr-3 font-mono">{leg.flightNo}</td>
+                  <td className="pr-3">
+                    {leg.from} → {leg.to}
+                  </td>
+                  <td className="pr-3">{bookingDateText(leg.departDate, leg.departTime)}</td>
+                  <td className="pr-3">{bookingDateText(leg.arriveDate, leg.arriveTime)}</td>
+                  <td className="pr-3 font-mono">{i < 2 ? flightDateText(leg) : "-"}</td>
+                  <td>{leg.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {booking.warnings.length > 0 && (
+        <ul className="mt-2 list-disc space-y-0.5 pl-4 text-amber-700">
+          {booking.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+      {booking.notes.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-zinc-500">Notes ({booking.notes.length})</summary>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            {booking.notes.map((n, i) => (
+              <li key={i}>{n}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
